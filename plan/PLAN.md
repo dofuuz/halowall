@@ -1,0 +1,242 @@
+# Ambi-Lightin Plan
+
+A desktop wallpaper for Windows that makes the area around each window glow in that window's content colors, like a TV's Ambilight.
+
+- Written: 2026-11-29
+- Target OS: Windows 11 (dev machine 10.0.26300), x64
+- Decisions already made
+  - Background: **black only**, drawing just the glow (same as the reference image)
+  - Glow sources: **all visible windows**
+  - Monitors: **design for multi-monitor, but the MVP ships primary-monitor only**
+  - Language/toolchain: delegated → **C++20 / Win32 / Direct3D 11** chosen (§3)
+
+---
+
+## 1. Blueprint Analysis (`plan/example.jpg`)
+
+| Observation | Meaning for the implementation |
+|---|---|
+| The background is solid black, and only the window surroundings glow | The wallpaper is "black + additive glow". There is no wallpaper image to composite |
+| The terminal (white background) emits a strong white glow | Glow brightness comes from **the brightness of the content near the edges**. No separate weighting needed |
+| The video player glows yellow at the bottom and brown/green on the right | Color is sampled **per edge position**, not as one averaged color. Each edge segment gives a different color |
+| The dark Explorer window barely glows | Dark content → weak glow. A natural result of linear sampling |
+| The glow is strongest at the window edge and fades smoothly outward over a few hundred px | Falloff function (exponential/inverse square) + low-frequency blur |
+| The glow is visible only where windows overlap the desktop | The wallpaper is behind every window, so **no occlusion handling is needed**; the glow is simply hidden under other windows |
+| The desktop icons and the left vertical taskbar sit above the glow | The rendering surface must sit **between the desktop icon layer and the wallpaper layer** (WorkerW) |
+
+---
+
+## 2. Requirements
+
+### Functional
+1. Render as the desktop wallpaper (behind the icons, and the glow stays visible while desktop icons are shown)
+2. Track the position, size and z-order of every visible top-level window in real time
+3. Sample the colors near each window's edges and draw an outward glow
+4. Follow window moves and resizes immediately (no glow lag)
+5. Smooth content-color changes over time (suppress flicker)
+6. Tray icon: on/off, intensity presets, open settings file, exit
+7. Recover automatically after an Explorer restart or a resolution/DPI change
+
+### Non-functional (always running, so resource usage is the top priority)
+| Item | Target |
+|---|---|
+| GPU time | < 1 ms/frame at 4K |
+| CPU | < 1% average (idle ≈ 0%) |
+| Memory | < 50 MB |
+| Frame rate | Default 30 fps, option for 60 fps; **0 fps with no screen change** |
+| Input latency | Glow follows window drags within 1–2 frames |
+
+---
+
+## 3. Toolchain Selection
+
+### Candidate comparison
+
+| Criterion | **C++20 + Win32 + D3D11** | Rust + windows-rs + D3D11 | C# .NET + Vortice/CsWin32 | Web wallpaper (Lively/Wallpaper Engine) |
+|---|---|---|---|---|
+| Access to WorkerW / DWM / DXGI | Direct, plenty of samples | Direct (official bindings), more verbose | P/Invoke and COM wrappers | **Impossible** (no access to other windows' info) |
+| Resident memory | ~20 MB | ~20 MB | 60–120 MB (runtime) | 150 MB+ |
+| GPU pipeline | Native | Native | Wrapper | WebGL, no access to capture textures |
+| Development speed | Medium | Medium–slow | Fast | — |
+| Ready on the dev machine | ✅ VS2022 (MSVC 14.43, CMake, Ninja), SDK 22621 | ❌ needs Rust installed | ✅ dotnet | — |
+| Reference code (Lively, DDA samples, etc.) | Mostly C++/C# | Few | Many (Lively is C#) | — |
+
+### Choice: **C++20 / Win32 / Direct3D 11 / HLSL / CMake + Ninja (MSVC)**
+
+Reasons
+1. **Interop overhead with the core APIs is zero**: the WorkerW trick, DXGI Desktop Duplication, DWM attributes and WinEvent hooks are all C APIs/COM. Every sample is written against this stack.
+2. **Fits an always-running program**: no runtime or GC, so memory and CPU stay minimal.
+3. **D3D11 fits naturally**: Desktop Duplication hands over frames as `ID3D11Texture2D`, so capture → shader → output runs as a GPU-only pipeline with no CPU copies. The workload is small, so D3D12/Vulkan's complexity buys nothing.
+4. **No additional installs**: the VS2022-bundled CMake and Ninja are used as-is.
+5. **Minimal external dependencies**: for the MVP, nothing beyond the Windows SDK. Settings use INI (`GetPrivateProfileString`) to start; if a settings UI is needed later, consider Dear ImGui (`FetchContent`).
+
+Build environment
+- Configure and build from the VS Developer PowerShell (`Launch-VsDevShell.ps1 -Arch amd64`) with `cmake --preset x64-release` and `cmake --build --preset x64-release`
+- Shaders are compiled at build time with `fxc` (SDK) and embedded as headers (no runtime compile)
+- The manifest declares `PerMonitorV2` DPI awareness → window coordinates and capture coordinates are both physical pixels
+
+---
+
+## 4. Architecture
+
+```
+┌─────────────────────────── Ambi-Lightin.exe (single process) ───────────────────────────┐
+│                                                                                       │
+│  [WindowTracker]                 [DesktopCapture]              [WallpaperHost]        │
+│  EnumWindows + DWM attributes    DXGI Desktop Duplication      WorkerW/Progman attach │
+│  WinEvent hooks (move/z-order)   AcquireNextFrame → GPU tex    D3D11 swap chain       │
+│        │ window list (rect,z,id)       │ desktop texture               ▲              │
+│        ▼                               ▼                               │              │
+│  ┌──────────────────────────── Renderer (D3D11) ─────────────────────────────┐        │
+│  │ ① Downscale  desktop → mip chain (GenerateMips)                           │        │
+│  │ ② EdgeSample (CS) per window, K perimeter samples → edge atlas [N×K]      │        │
+│  │ ③ Temporal EMA (CS) atlas_prev ↔ atlas_new, slot = per-HWND fixed index   │        │
+│  │ ④ Glow (PS, 1/4 res) per-pixel loop over all windows: distance → falloff  │        │
+│  │ ⑤ Composite (PS, full res) bilinear upscale + dithering → swap chain      │ ───────┘
+│  └───────────────────────────────────────────────────────────────────────────┘
+│                                                                                       │
+│  [Tray/Config] Shell_NotifyIcon, config.ini (hot reload), pause conditions            │
+└───────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Frame loop
+1. Wait on `AcquireNextFrame(timeout)` or a window-change event (`MsgWaitForMultipleObjects`)
+2. If nothing changed, skip rendering → **0% idle load**
+3. If anything changed, refresh the window list → ①–⑤ → `Present(1, 0)`
+4. Cap the loop at the configured FPS (30/60)
+
+---
+
+## 5. Core Technical Details
+
+### 5.1 Attaching to the wallpaper layer (WallpaperHost)
+- Classic approach: send `SendMessageTimeout(Progman, 0x052C, 0xD, 1)` to Progman to create a WorkerW, find the WorkerW **after** the top-level window that contains `SHELLDLL_DefView`, then `SetParent(ourWnd, workerW)`
+- **Windows 11 24H2+ (build 26100+) changes**: WorkerW became a child of Progman, so the classic approach fails. Adopt Lively Wallpaper's 24H2 handling (become a child of Progman, place below `SHELLDLL_DefView` in z-order, `WS_EX_LAYERED` …).
+  → The dev machine is 26300, so **M0 must verify this on the real machine first**. Keep both paths and branch on the build number or by detecting the window structure
+  → **M0 result (verified on 26300)**: after `0x052C`, if Progman has a WorkerW child, use `SetParent(Progman)` + `SetWindowPos(insertAfter=SHELLDLL_DefView)`. The D3D11 flip swap chain works without `WS_EX_LAYERED`. Details: [spikes/m0/README.md](../spikes/m0/README.md)
+- Explorer restart: receive the `RegisterWindowMessage(L"TaskbarCreated")` message and reattach
+- Output window = a child covering the whole virtual screen; the MVP renders only the primary monitor area
+
+### 5.2 Window tracking (WindowTracker)
+- Inclusion conditions: `IsWindowVisible` ∧ `!IsIconic` ∧ `DWMWA_CLOAKED == 0` (other virtual desktops, hidden UWP) ∧ not `WS_EX_TOOLWINDOW` ∧ minimum size (e.g. 64×64) ∧ not our own window, the taskbar or Progman
+- Bounds: `DWMWA_EXTENDED_FRAME_BOUNDS` (visible bounds without the invisible resize border)
+- z-order: `EnumWindows` order (top to bottom). Maximum N = 32 windows (unlikely to have more visible at once)
+- Change detection: `SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_SHOW/HIDE, EVENT_SYSTEM_MINIMIZESTART/END …)` → set a dirty flag
+- Each window gets a fixed slot (HWND → slot map) so the temporal smoothing (③) is not broken by z-order changes
+- Win11 rounded corners: radius 8px × DPI scale
+
+### 5.3 Capture (DesktopCapture): **DXGI Desktop Duplication chosen**
+| | Desktop Duplication (chosen) | Windows.Graphics.Capture (per window) |
+|---|---|---|
+| Number of streams | **1 per monitor** regardless of window count | N sessions for N windows |
+| Yellow capture border / permission | None | Removal needs Win11 + access request |
+| Hidden (occluded) window content | Not available (the occluding window's color is sampled) | Available |
+| Change detection | Built in (no frame when nothing changed) | Per-window frame events |
+
+- The glow only shows in visible desktop areas, so "sampling the colors of what is actually visible" is physically natural too → Desktop Duplication is enough
+- Handle `DXGI_ERROR_ACCESS_LOST` (resolution change, UAC secure desktop, etc.) → recreate the duplication
+- Create the D3D11 device on the adapter that owns the output (the error case on hybrid-GPU laptops)
+- HDR: later, support FP16 frames with `IDXGIOutput5::DuplicateOutput1` (M3)
+- Keep WGC as a fallback option (M3+, only if needed)
+
+### 5.4 Glow algorithm (Renderer)
+1. **Downscale**: copy the captured frame into a mip-enabled texture → `GenerateMips`. Use mip level 3–4 (1/8–1/16) as the blurred color source
+2. **EdgeSample (CS)**: for each window, take K = 64 samples evenly spaced along the perimeter, each from a point `inset` px (default 24) inside the edge → edge atlas `R16G16B16A16F [32 × 64]`
+3. **Temporal EMA (CS)**: `atlas = lerp(prev, new, 1 - exp(-dt/τ))`, τ ≈ 150 ms. **Smooth only the colors, not the image**, so moving a window never leaves trails
+4. **Glow (PS, render at 1/4 resolution)**: for each pixel p, for every window i
+   - `d = sdRoundRect(p, rect_i, r)`; skip if d ≤ 0 (inside)
+   - Nearest boundary point q → perimeter parameter t ∈ [0,1) → `color = atlas[i, t]` (linear interpolation)
+   - `w = intensity · falloff(d)`, `falloff(d) = 1 / (1 + (d/R)²)` or `exp(-d/R)`, R default 140px × DPI
+   - Accumulate: `acc = 1 - (1-acc)·(1-color·w)` (screen blend; avoids blowout where glows overlap)
+   - Post-processing: saturation and gamma adjustments (config)
+   - The glow is low-frequency, so 1/4 resolution is plenty: 4K → 960×540, a 32-window loop is still well under 1 ms
+5. **Composite (PS)**: bilinear upscale to full resolution + **dithering** (blue-noise/ordered) → prevents banding in dark gradients on a black background. Choose between an R10G10B10A2 swap chain and 8-bit + dithering in M2 after visual checks
+
+### 5.5 Pause and save conditions
+- A full-screen app/game is in the foreground (covers the monitor) → stop rendering
+- The desktop area is 0 (e.g. a maximized window covers the whole screen) → skip rendering
+- Session locked/disconnected (`WTSRegisterSessionNotification`), display off → stop
+- Battery saver mode → optionally cap at 15 fps
+
+### 5.6 Known side effects
+- **Feedback loop**: in translucent (acrylic) windows the wallpaper shows through, so our glow can get sampled back. Mitigate with gain < 1 and EMA; add an exclusion list by process name if needed
+- DRM-protected video is captured as black → no glow from that window (an OS limitation, documented)
+
+---
+
+## 6. Settings (`%APPDATA%\Ambi-Lightin\config.ini`, hot reload)
+
+| Key | Default | Description |
+|---|---|---|
+| `enabled` | 1 | On/off |
+| `fps` | 30 | 30 / 60 |
+| `intensity` | 1.0 | Overall glow strength |
+| `radius` | 140 | Glow spread distance (px at 100% DPI) |
+| `falloff` | `inv_square` | `inv_square` / `exp` |
+| `inset` | 24 | Sampling depth inside the edge (px) |
+| `saturation` | 1.2 | Color saturation boost |
+| `smoothing_ms` | 150 | Color-change smoothing time constant |
+| `exclude` | (empty) | Process names to exclude (comma-separated) |
+| `pause_fullscreen` | 1 | Pause while a full-screen app is running |
+
+Tray menu: on/off · intensity presets (low/medium/high) · open settings file · start with Windows (HKCU `Run`) · exit
+
+---
+
+## 7. Project Structure
+
+```
+ambi-lightin/
+├─ CMakeLists.txt
+├─ CMakePresets.json          # x64-debug / x64-release (Ninja + MSVC)
+├─ res/
+│  ├─ app.manifest            # PerMonitorV2, Win10/11 supportedOS
+│  ├─ app.rc / app.ico
+├─ shaders/
+│  ├─ edge_sample.hlsl        # ② CS
+│  ├─ temporal.hlsl           # ③ CS
+│  ├─ glow.hlsl               # ④ PS
+│  └─ composite.hlsl          # ⑤ PS (+ fullscreen VS)
+├─ src/
+│  ├─ main.cpp                # entry point, message loop, frame loop
+│  ├─ wallpaper_host.{h,cpp}  # WorkerW/Progman attach, Explorer restart recovery
+│  ├─ window_tracker.{h,cpp}  # window enumeration, filtering, WinEvent hooks, slot management
+│  ├─ desktop_capture.{h,cpp} # DXGI Desktop Duplication
+│  ├─ renderer.{h,cpp}        # D3D11 pipeline ①–⑤
+│  ├─ tray.{h,cpp}            # tray icon, menu
+│  └─ config.{h,cpp}          # INI read and hot reload
+└─ plan/
+   ├─ PLAN.md
+   └─ example.jpg
+```
+
+---
+
+## 8. Milestones
+
+| Stage | Scope | Done when |
+|---|---|---|
+| **M0 Spikes** ✅ | ① Attach to WorkerW/Progman on build 26300 and draw a solid color behind the icons ② Receive frames with Desktop Duplication | Both verified on the real machine (**the biggest technical risk**, so resolve it first) — **passed 2026-11-29** |
+| **M1 MVP** | Window tracking + capture + ①②④⑤ glow, primary monitor, tray (on/off/exit) | A screen that looks like `example.jpg` |
+| **M2 Quality** | Temporal EMA, dithering, rounded corners, pause conditions, Explorer restart / resolution change recovery, config.ini hot reload | Meets the §2 non-functional targets after 1 hour of normal use |
+| **M3 Expansion** | Multi-monitor (one duplication per output, mixed DPI), HDR, process exclusion, start with Windows | Works with 2 monitors at different DPI |
+| **M4 Distribution** | Release build, portable zip, (optional) installer | Runs on a clean PC |
+
+---
+
+## 9. Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Changes to the Win11 24H2+ desktop window structure (WorkerW) | Wallpaper attach fails → product does not work at all | M0 verification on the real machine, reference Lively's handling, structure-detection logic plus fallback |
+| Insider build (26300) changes behavior | Breaks after updates | Isolate the attach logic in a separate module and keep debug logging |
+| Desktop Duplication limits (secure desktop, DRM, hybrid GPU) | Temporary capture loss | Recover on ACCESS_LOST and keep the last colors |
+| Banding in dark gradients | Visual quality drop | Dithering / 10-bit swap chain |
+| Feedback through translucent windows | Glow brightens gradually | gain < 1, EMA, exclusion list |
+
+---
+
+## 10. Open Items (decide later)
+- Whether to build a settings UI (MVP uses tray + INI; consider ImGui in M3 or later)
+- Distribution format (portable zip vs installer)
+- Product name and icon
