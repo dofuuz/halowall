@@ -6,6 +6,7 @@
 
 #include "composite_ps.h"
 #include "diff_ps.h"
+#include "downsample_ps.h"
 #include "edge_sample_ps.h"
 #include "fullscreen_vs.h"
 #include "glow_ps.h"
@@ -20,26 +21,31 @@ struct alignas(16) GpuParams {
     float saturation;
     float cornerRadius;
     float emaAlpha;
-    float pad0;
+    float expFalloff;
     float rects[AMBI_MAX_WINDOWS][4];
     float slotInfo[AMBI_MAX_WINDOWS][4];
 };
 static_assert(sizeof(GpuParams) % 16 == 0);
 
-bool MakeTarget(ID3D11Device* dev, UINT w, UINT h, DXGI_FORMAT format, Microsoft::WRL::ComPtr<ID3D11Texture2D>& tex,
-                Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& rtv,
+constexpr UINT kAtlasW = AMBI_EDGE_SAMPLES;
+constexpr UINT kAtlasH = AMBI_MAX_WINDOWS;
+constexpr float kDownscaleLog2 = 2;  // desktop copy is 1/4 res = mip 2 of the full frame
+
+bool MakeTarget(ID3D11Device* dev, UINT w, UINT h, DXGI_FORMAT format, bool mips,
+                Microsoft::WRL::ComPtr<ID3D11Texture2D>& tex, Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& rtv,
                 Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& srv) {
     D3D11_TEXTURE2D_DESC td{};
     td.Width = w;
     td.Height = h;
-    td.MipLevels = 1;
+    td.MipLevels = mips ? 0 : 1;
     td.ArraySize = 1;
     td.Format = format;
     td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    td.MiscFlags = mips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
     return SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &tex)) &&
-           SUCCEEDED(dev->CreateRenderTargetView(tex.Get(), nullptr, &rtv)) &&
+           SUCCEEDED(dev->CreateRenderTargetView(tex.Get(), nullptr, &rtv)) &&  // mip 0
            SUCCEEDED(dev->CreateShaderResourceView(tex.Get(), nullptr, &srv));
 }
 
@@ -56,8 +62,8 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     origin_ = {out.left, out.top};
     width_ = out.right - out.left;
     height_ = out.bottom - out.top;
-    glowWidth_ = (width_ + 3) / 4;
-    glowHeight_ = (height_ + 3) / 4;
+    smallWidth_ = (width_ + 3) / 4;
+    smallHeight_ = (height_ + 3) / 4;
 
     ComPtr<IDXGIDevice> dxgiDevice;
     ComPtr<IDXGIAdapter> adapter;
@@ -80,33 +86,13 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         FAILED(dev_->CreateRenderTargetView(backBuffer.Get(), nullptr, &backBufferRtv_)))
         return false;
 
-    // Desktop copy: typeless so it accepts the UNORM capture but is read as sRGB (-> linear light),
-    // which also makes GenerateMips average in linear space.
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = width_;
-    td.Height = height_;
-    td.MipLevels = 0;  // full chain
-    td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-    D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
-    sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
-    sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-    sv.Texture2D.MipLevels = static_cast<UINT>(-1);
-    if (FAILED(dev_->CreateTexture2D(&td, nullptr, &desktopTex_)) ||
-        FAILED(dev_->CreateShaderResourceView(desktopTex_.Get(), &sv, &desktopSrv_)))
-        return false;
-
     constexpr DXGI_FORMAT kHalf4 = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    constexpr UINT kAtlasW = AMBI_EDGE_SAMPLES, kAtlasH = AMBI_MAX_WINDOWS;
-    if (!MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, atlasTex_, atlasRtv_, atlasSrv_) ||
-        !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, baselineTex_, baselineRtv_, baselineSrv_) ||
-        !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, probeTex_, probeRtv_, probeSrv_) ||
-        !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, DXGI_FORMAT_R8_UNORM, diffTex_, diffRtv_, diffSrv_) ||
-        !MakeTarget(dev_.Get(), glowWidth_, glowHeight_, kHalf4, glowTex_, glowRtv_, glowSrv_))
+    if (!MakeTarget(dev_.Get(), smallWidth_, smallHeight_, kHalf4, true, desktopTex_, desktopRtv_, desktopSrv_) ||
+        !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, false, atlasTex_, atlasRtv_, atlasSrv_) ||
+        !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, false, baselineTex_, baselineRtv_, baselineSrv_) ||
+        !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, false, probeTex_, probeRtv_, probeSrv_) ||
+        !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, DXGI_FORMAT_R8_UNORM, false, diffTex_, diffRtv_, diffSrv_) ||
+        !MakeTarget(dev_.Get(), smallWidth_, smallHeight_, kHalf4, false, glowTex_, glowRtv_, glowSrv_))
         return false;
 
     const D3D11_QUERY_DESC qd{D3D11_QUERY_OCCLUSION, 0};
@@ -141,15 +127,63 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     if (FAILED(dev_->CreateBlendState(&blend, &emaBlend_))) return false;
 
     return SUCCEEDED(dev_->CreateVertexShader(g_fullscreen_vs, sizeof g_fullscreen_vs, nullptr, &fullscreenVs_)) &&
+           SUCCEEDED(dev_->CreatePixelShader(g_downsample_ps, sizeof g_downsample_ps, nullptr, &downsamplePs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_edge_sample_ps, sizeof g_edge_sample_ps, nullptr, &edgePs_)) &&
+           SUCCEEDED(dev_->CreatePixelShader(g_diff_ps, sizeof g_diff_ps, nullptr, &diffPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_glow_ps, sizeof g_glow_ps, nullptr, &glowPs_)) &&
-           SUCCEEDED(dev_->CreatePixelShader(g_composite_ps, sizeof g_composite_ps, nullptr, &compositePs_)) &&
-           SUCCEEDED(dev_->CreatePixelShader(g_diff_ps, sizeof g_diff_ps, nullptr, &diffPs_));
+           SUCCEEDED(dev_->CreatePixelShader(g_composite_ps, sizeof g_composite_ps, nullptr, &compositePs_));
+}
+
+void Renderer::Shutdown() {
+    if (!ctx_) return;
+    ctx_->ClearState();
+    ctx_->Flush();
+}
+
+ID3D11ShaderResourceView* Renderer::FrameView(ID3D11Texture2D* frame) {
+    if (frame != frameTex_.Get()) {  // Desktop Duplication normally hands out the same texture every time
+        frameTex_ = frame;
+        frameCopy_.Reset();
+        frameSrv_.Reset();
+        D3D11_TEXTURE2D_DESC td;
+        frame->GetDesc(&td);
+        ID3D11Texture2D* source = frame;
+        if (!(td.BindFlags & D3D11_BIND_SHADER_RESOURCE)) {
+            td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            td.MiscFlags = 0;
+            td.CPUAccessFlags = 0;
+            td.Usage = D3D11_USAGE_DEFAULT;
+            if (FAILED(dev_->CreateTexture2D(&td, nullptr, &frameCopy_))) return nullptr;
+            source = frameCopy_.Get();
+        }
+        if (FAILED(dev_->CreateShaderResourceView(source, nullptr, &frameSrv_))) return nullptr;
+    }
+    if (frameCopy_) ctx_->CopyResource(frameCopy_.Get(), frame);
+    return frameSrv_.Get();
 }
 
 void Renderer::UploadFrame(ID3D11Texture2D* frame) {
-    ctx_->CopySubresourceRegion(desktopTex_.Get(), 0, 0, 0, 0, frame, 0, nullptr);
-    ctx_->GenerateMips(desktopSrv_.Get());
+    TimerBegin(upload_);
+    if (ID3D11ShaderResourceView* srv = FrameView(frame)) {
+        BindCommon();
+        Pass(desktopRtv_.Get(), smallWidth_, smallHeight_, downsamplePs_.Get(), srv, nullptr);
+        ID3D11RenderTargetView* none = nullptr;  // GenerateMips needs it unbound
+        ctx_->OMSetRenderTargets(1, &none, nullptr);
+        ID3D11ShaderResourceView* noSrv = nullptr;  // don't keep the captured frame bound
+        ctx_->PSSetShaderResources(0, 1, &noSrv);
+        ctx_->GenerateMips(desktopSrv_.Get());
+    }
+    TimerEnd(upload_);
+}
+
+void Renderer::BindCommon() {
+    ID3D11Buffer* cb = params_.Get();
+    ID3D11SamplerState* samplers[] = {linearClamp_.Get(), linearWrapU_.Get()};
+    ctx_->IASetInputLayout(nullptr);
+    ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx_->VSSetShader(fullscreenVs_.Get(), nullptr, 0);
+    ctx_->PSSetConstantBuffers(0, 1, &cb);
+    ctx_->PSSetSamplers(0, 2, samplers);
 }
 
 void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& s) {
@@ -161,6 +195,7 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     p.saturation = s.saturation;
     p.cornerRadius = s.cornerRadius;
     p.emaAlpha = s.emaAlpha;
+    p.expFalloff = s.expFalloff ? 1.0f : 0.0f;
     for (int i = 0; i < AMBI_MAX_WINDOWS; ++i) {
         const WindowSlot& slot = slots[i];
         if (!slot.hwnd) continue;  // zeroed rect = empty
@@ -171,9 +206,9 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         // Blur each sample over roughly the gap between samples so nothing between them is missed,
         // and sample deep enough that the blurred footprint never reaches outside the window.
         const float spacing = 2 * ((r - l) + (b - t)) / AMBI_EDGE_SAMPLES;
-        const float lod = std::clamp(std::log2(spacing), 3.0f, 6.0f);
+        const float lod = std::clamp(std::log2(spacing), 3.0f, 6.0f);  // in full-resolution terms
         const float rect[4] = {l, t, r, b};
-        const float info[4] = {slot.fresh ? 1.0f : 0.0f, lod, std::max(s.inset, std::exp2(lod)), 0};
+        const float info[4] = {slot.fresh ? 1.0f : 0.0f, lod - kDownscaleLog2, std::max(s.inset, std::exp2(lod)), 0};
         memcpy(p.rects[i], rect, sizeof rect);
         memcpy(p.slotInfo[i], info, sizeof info);
     }
@@ -181,14 +216,7 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     if (FAILED(ctx_->Map(params_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
     memcpy(mapped.pData, &p, sizeof p);
     ctx_->Unmap(params_.Get(), 0);
-
-    ID3D11Buffer* cb = params_.Get();
-    ID3D11SamplerState* samplers[] = {linearClamp_.Get(), linearWrapU_.Get()};
-    ctx_->IASetInputLayout(nullptr);
-    ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx_->VSSetShader(fullscreenVs_.Get(), nullptr, 0);
-    ctx_->PSSetConstantBuffers(0, 1, &cb);
-    ctx_->PSSetSamplers(0, 2, samplers);
+    BindCommon();
 }
 
 void Renderer::Pass(ID3D11RenderTargetView* rtv, UINT w, UINT h, ID3D11PixelShader* ps,
@@ -202,20 +230,24 @@ void Renderer::Pass(ID3D11RenderTargetView* rtv, UINT w, UINT h, ID3D11PixelShad
 }
 
 void Renderer::Render(const WindowTracker::Slots& slots, const GlowSettings& s) {
+    TimerBegin(render_);
     SetParams(slots, s);
-    constexpr UINT kAtlasW = AMBI_EDGE_SAMPLES, kAtlasH = AMBI_MAX_WINDOWS;
     Pass(atlasRtv_.Get(), kAtlasW, kAtlasH, edgePs_.Get(), desktopSrv_.Get(), emaBlend_.Get());
     Pass(baselineRtv_.Get(), kAtlasW, kAtlasH, edgePs_.Get(), desktopSrv_.Get(), nullptr);
-    Pass(glowRtv_.Get(), glowWidth_, glowHeight_, glowPs_.Get(), atlasSrv_.Get(), nullptr);
+    Pass(glowRtv_.Get(), smallWidth_, smallHeight_, glowPs_.Get(), atlasSrv_.Get(), nullptr);
     Pass(backBufferRtv_.Get(), width_, height_, compositePs_.Get(), glowSrv_.Get(), nullptr);
 
     ID3D11ShaderResourceView* none = nullptr;  // these targets get bound as RTVs next frame
     ctx_->PSSetShaderResources(0, 1, &none);
+    TimerEnd(render_);
+}
+
+HRESULT Renderer::Present() {
+    return swapChain_ ? swapChain_->Present(1, 0) : E_FAIL;
 }
 
 void Renderer::Probe(const WindowTracker::Slots& slots, const GlowSettings& s) {
     SetParams(slots, s);
-    constexpr UINT kAtlasW = AMBI_EDGE_SAMPLES, kAtlasH = AMBI_MAX_WINDOWS;
     Pass(probeRtv_.Get(), kAtlasW, kAtlasH, edgePs_.Get(), desktopSrv_.Get(), nullptr);
 
     ID3D11RenderTargetView* rtv = diffRtv_.Get();
@@ -242,13 +274,43 @@ std::optional<bool> Renderer::PollProbe() {
     return changedSamples > 0;
 }
 
-HRESULT Renderer::Present() {
-    return swapChain_ ? swapChain_->Present(1, 0) : E_FAIL;
+void Renderer::TimerBegin(GpuTimer& t) {
+    if (!profiling_) return;
+    if (!t.disjoint) {
+        D3D11_QUERY_DESC qd{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+        dev_->CreateQuery(&qd, &t.disjoint);
+        qd.Query = D3D11_QUERY_TIMESTAMP;
+        dev_->CreateQuery(&qd, &t.begin);
+        dev_->CreateQuery(&qd, &t.end);
+    }
+    TimerPoll(t);
+    if (t.inFlight) return;  // previous measurement not back yet: skip this one
+    ctx_->Begin(t.disjoint.Get());
+    ctx_->End(t.begin.Get());
+    t.open = true;
 }
 
-void Renderer::Shutdown() {
-    if (ctx_) ctx_->ClearState();
-    backBufferRtv_.Reset();
-    swapChain_.Reset();
-    if (ctx_) ctx_->Flush();
+void Renderer::TimerEnd(GpuTimer& t) {
+    if (!t.open) return;
+    ctx_->End(t.end.Get());
+    ctx_->End(t.disjoint.Get());
+    t.open = false;
+    t.inFlight = true;
+}
+
+void Renderer::TimerPoll(GpuTimer& t) {
+    if (!t.inFlight) return;
+    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
+    UINT64 begin = 0, end = 0;
+    constexpr UINT kFlags = D3D11_ASYNC_GETDATA_DONOTFLUSH;
+    if (ctx_->GetData(t.disjoint.Get(), &dj, sizeof dj, kFlags) != S_OK ||
+        ctx_->GetData(t.begin.Get(), &begin, sizeof begin, kFlags) != S_OK ||
+        ctx_->GetData(t.end.Get(), &end, sizeof end, kFlags) != S_OK)
+        return;
+    t.inFlight = false;
+    if (dj.Disjoint || !dj.Frequency) return;
+    const double ms = static_cast<double>(end - begin) * 1000.0 / static_cast<double>(dj.Frequency);
+    t.stats.avgMs += ms;
+    t.stats.maxMs = std::max(t.stats.maxMs, ms);
+    ++t.stats.count;
 }

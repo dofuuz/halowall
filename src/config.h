@@ -1,0 +1,38 @@
+#pragma once
+#include <windows.h>
+#include <string>
+#include <vector>
+
+struct Config {
+    bool enabled = true;
+    int fps = 60;                       // render rate while something changes
+    float intensity = 1.0f;
+    float radius = 140;                 // glow spread, px at 100% display scaling
+    bool expFalloff = false;            // falloff=exp | inv_square
+    float inset = 24;                   // sampling depth inside window edges, px at 100%
+    float saturation = 1.2f;
+    float smoothingMs = 150;            // edge color smoothing time constant (0 = off)
+    std::vector<std::wstring> exclude;  // process names that never glow, e.g. L"obs64.exe"
+};
+
+// %APPDATA%\Ambi-Lightin\config.ini, created with defaults and watched for edits.
+class ConfigFile {
+public:
+    ConfigFile() = default;
+    ConfigFile(const ConfigFile&) = delete;
+    ConfigFile& operator=(const ConfigFile&) = delete;
+    ~ConfigFile();
+
+    bool Open();
+    Config Load() const;
+    bool Changed();  // true once per modification of the file
+    void Set(const wchar_t* key, const wchar_t* value);
+    HANDLE WaitHandle() const { return watch_; }  // signaled on changes in the config folder
+    const std::wstring& Path() const { return path_; }
+
+private:
+    std::wstring dir_;
+    std::wstring path_;
+    HANDLE watch_ = INVALID_HANDLE_VALUE;
+    FILETIME lastWrite_{};
+};

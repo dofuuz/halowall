@@ -8,9 +8,9 @@ cbuffer Params : register(b0) {
     float  saturation;
     float  cornerRadius;  // px
     float  emaAlpha;      // blend toward newly sampled edge colors
-    float  pad0;
+    float  expFalloff;    // 1: exp(-d/R), 0: 1 / (1 + (d/R)^2)
     float4 rects[AMBI_MAX_WINDOWS];     // l, t, r, b in output px; r <= l means empty slot
-    float4 slotInfo[AMBI_MAX_WINDOWS];  // x: fresh (1 = no smoothing), y: mip lod, z: inset px
+    float4 slotInfo[AMBI_MAX_WINDOWS];  // x: fresh (1 = no smoothing), y: mip lod of the desktop copy, z: inset px
 };
 
 SamplerState linearClamp : register(s0);

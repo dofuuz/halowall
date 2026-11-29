@@ -1,6 +1,9 @@
 #pragma once
 #include <windows.h>
 #include <array>
+#include <string>
+#include <unordered_map>
+#include <vector>
 #include "shared.h"
 
 struct WindowSlot {
@@ -20,6 +23,17 @@ public:
     const Slots& Get() const { return slots_; }
     int Count() const;
 
+    void SetExclude(const std::vector<std::wstring>& processNames);
+
+    // False when windows and taskbars leave (almost) nothing of `area` visible,
+    // e.g. a maximized or fullscreen app: nothing to light up, so capturing can stop.
+    bool DesktopVisible(const RECT& area) const;
+
 private:
+    static BOOL CALLBACK EnumProc(HWND h, LPARAM lp);
+    bool IsExcluded(HWND h);
+
     Slots slots_{};
+    std::vector<std::wstring> exclude_;
+    std::unordered_map<DWORD, bool> excludedPids_;
 };

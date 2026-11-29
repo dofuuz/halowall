@@ -10,7 +10,8 @@ set(SHADER_DIR ${CMAKE_SOURCE_DIR}/shaders)
 set(SHADER_OUT ${CMAKE_BINARY_DIR}/shaders)
 file(MAKE_DIRECTORY ${SHADER_OUT})
 set(SHADER_HEADERS)
-foreach(entry fullscreen_vs:vs_5_0 edge_sample_ps:ps_5_0 glow_ps:ps_5_0 composite_ps:ps_5_0 diff_ps:ps_5_0)
+foreach(entry fullscreen_vs:vs_5_0 downsample_ps:ps_5_0 edge_sample_ps:ps_5_0 glow_ps:ps_5_0 composite_ps:ps_5_0
+              diff_ps:ps_5_0)
   string(REPLACE ":" ";" entry ${entry})
   list(GET entry 0 name)
   list(GET entry 1 profile)
@@ -24,6 +25,7 @@ endforeach()
 
 add_executable(ambi-lightin WIN32
   src/main.cpp
+  src/config.cpp
   src/wallpaper_host.cpp
   src/window_tracker.cpp
   src/desktop_capture.cpp
@@ -33,4 +35,4 @@ add_executable(ambi-lightin WIN32
 target_include_directories(ambi-lightin PRIVATE src shaders ${SHADER_OUT})
 target_compile_definitions(ambi-lightin PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(ambi-lightin PRIVATE /W4 /permissive- /utf-8)
-target_link_libraries(ambi-lightin PRIVATE d3d11 dxgi dwmapi shcore user32 shell32 gdi32)
+target_link_libraries(ambi-lightin PRIVATE d3d11 dxgi dwmapi shcore user32 shell32 gdi32 ole32 wtsapi32)

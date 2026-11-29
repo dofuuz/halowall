@@ -154,11 +154,17 @@ Build environment
    - The glow is low-frequency, so 1/4 resolution is plenty: 4K → 960×540, a 32-window loop is still well under 1 ms
 5. **Composite (PS)**: bilinear upscale to full resolution + **dithering** (blue-noise/ordered) → prevents banding in dark gradients on a black background. Choose between an R10G10B10A2 swap chain and 8-bit + dithering in M2 after visual checks
 
-### 5.5 Pause and save conditions
-- A full-screen app/game is in the foreground (covers the monitor) → stop rendering
-- The desktop area is 0 (e.g. a maximized window covers the whole screen) → skip rendering
-- Session locked/disconnected (`WTSRegisterSessionNotification`), display off → stop
-- Battery saver mode → optionally cap at 15 fps
+### 5.5 Pause and save conditions (as implemented in M2)
+- Window rects + taskbars cover ≥ 99.5% of the desktop (maximized/full-screen apps, games) → **release the Desktop Duplication itself** (removes the DWM duplication overhead too); re-check the window layout at 4 Hz and resume once the desktop is visible
+- Session locked (`WTSRegisterSessionNotification`), display off (`GUID_CONSOLE_DISPLAY_STATE`), user turned it off → release capture
+- Battery saver fps cap: not implemented (low value on the desktop dev machine; revisit if needed)
+
+### 5.5.1 Recovery (as implemented in M2)
+- `TaskbarCreated` (Explorer restart), `WM_DISPLAYCHANGE`/`WM_DPICHANGED`, lost wallpaper window (`!IsWindow`), `DXGI_ERROR_DEVICE_REMOVED/RESET` → tear down device, capture, wallpaper window and renderer, rebuild them (retry every 1 s on failure)
+
+### 5.5.2 Resource savings (as implemented in M2)
+- Downscale the captured frame to 1/4 resolution in linear light right away (4×4 box filter), then build mips on that → the 44 MB full-res 4K copy and its mips are gone
+- Glow spreads diffusely: the farther a pixel is from the edge, the wider the span of edge colors it averages (5 taps, spread ∝ distance) → no rays from the nearest edge point
 
 ### 5.6 Known side effects
 - **Feedback loop**: in translucent (acrylic) windows the wallpaper shows through, so our glow can get sampled back. Mitigate with gain < 1 and EMA; add an exclusion list by process name if needed
@@ -179,7 +185,8 @@ Build environment
 | `saturation` | 1.2 | Color saturation boost |
 | `smoothing_ms` | 150 | Color-change smoothing time constant |
 | `exclude` | (empty) | Process names to exclude (comma-separated) |
-| `pause_fullscreen` | 1 | Pause while a full-screen app is running |
+
+> `pause_fullscreen` was dropped in M2: when windows and taskbars cover the desktop (≥ 99.5%), there's nothing to light up, so capture always stops. The file is UTF-16 (BOM) and is created with defaults and comments on first run.
 
 Tray menu: on/off · intensity presets (low/medium/high) · open settings file · start with Windows (HKCU `Run`) · exit
 
@@ -220,9 +227,23 @@ ambi-lightin/
 |---|---|---|
 | **M0 Spikes** ✅ | ① Attach to WorkerW/Progman on build 26300 and draw a solid color behind the icons ② Receive frames with Desktop Duplication | Both verified on the real machine (**the biggest technical risk**, so resolve it first) — **passed 2026-11-29** |
 | **M1 MVP** ✅ | Window tracking + capture + ①②④⑤ glow, primary monitor, tray (on/off/exit) | A screen that looks like `example.jpg` — **done 2026-11-29**: glow verified in captures, tray verified manually, `renders=0` on a static screen. EMA ③, dithering and rounded corners pulled forward from M2 |
-| **M2 Quality** | Temporal EMA, dithering, rounded corners, pause conditions, Explorer restart / resolution change recovery, config.ini hot reload | Meets the §2 non-functional targets after 1 hour of normal use |
+| **M2 Quality** ✅ | Temporal EMA, dithering, rounded corners, pause conditions, Explorer restart / resolution change recovery, config.ini hot reload | Meets the §2 non-functional targets after 1 hour of normal use — **done 2026-11-29**: GPU upload 0.03 / render 0.09 ms (avg), working set 46–55 MB, private memory 63–71 MB (from 103 MB). Manually verified: pause on maximize, Explorer restart, resolution change (3840×2160 → 3440×1440 rebuild), lock, tray presets / settings file |
+| **M2.5 Glow look** | The 3 visual issues in §8.1 | Natural light spread, no dark gaps, bright windows don't blow out |
 | **M3 Expansion** | Multi-monitor (one duplication per output, mixed DPI), HDR, process exclusion, start with Windows | Works with 2 monitors at different DPI |
 | **M4 Distribution** | Release build, portable zip, (optional) installer | Runs on a clean PC |
+
+### 8.1 M2.5 Backlog: glow look (user feedback after M2, 2026-11-29)
+
+1. **Unnatural light spread (star/ray patterns)**
+   - Symptom: around small windows like a context menu, the light only spreads outward, perpendicular to the edges, and diagonal seams fan out from the corners
+   - Cause: each glow pixel takes the color of its single nearest edge point (outward-only nearest-point mapping). The SDF's medial axis (corner diagonals) shows up as seams, and the light doesn't actually spread in every direction
+   - Direction: switch to an **emit + blur (bloom)** model. Draw the window edge strips (in edge colors) into a low-res emission buffer as the light source, then spread it in every direction with a multi-step mip blur (dual Kawase / gaussian pyramid). No nearest-point mapping means no seams, and nearby windows' light blends naturally. Cost: a few low-res passes, so likely similar to now
+2. **Slight black gap around windows (position-dependent, grid-like)**
+   - Cause: the glow buffer is 1/4 resolution, and inside the window (d ≤ 0) it is left black (`continue`). On upscale, bilinear filtering blends in that black interior to form a ~4 px dark band, which appears or disappears with the window's alignment to the 4 px grid
+   - Direction: fill the inside of the window with the edge brightness as well (clamp d to 0). The window covers it, so it's never seen and the band disappears. With the bloom approach, likewise don't mask the interior
+3. **Compress brightness differences (white windows are too bright)**
+   - Cause: edge colors are used linearly, so a white background (1.0) emits at full strength
+   - Direction: tone-compress the light amount (e.g. map luminance with `L' = L / (1 + k·L)` or a soft-knee curve while keeping the color ratios), plus a config key (e.g. `compression`)
 
 ---
 

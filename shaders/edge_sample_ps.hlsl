@@ -1,7 +1,7 @@
 #include "common.hlsli"
 
 // Renders the edge atlas: pixel (k, slot) = color just inside window `slot` at perimeter position k.
-Texture2D<float4> desktop : register(t0);  // captured desktop, full mip chain, linear color
+Texture2D<float4> desktop : register(t0);  // captured desktop at 1/4 resolution, full mip chain, linear color
 
 // Perimeter walked clockwise from the top-left corner; t in [0, 1).
 float2 PerimeterPoint(float4 r, float t) {
