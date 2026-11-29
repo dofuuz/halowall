@@ -2,3 +2,4 @@ build/
 .vs/
 *.afphoto
 plan/example.jpg
+*.log

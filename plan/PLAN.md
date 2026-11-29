@@ -71,7 +71,7 @@ Reasons
 5. **Minimal external dependencies**: for the MVP, nothing beyond the Windows SDK. Settings use INI (`GetPrivateProfileString`) to start; if a settings UI is needed later, consider Dear ImGui (`FetchContent`).
 
 Build environment
-- Configure and build from the VS Developer PowerShell (`Launch-VsDevShell.ps1 -Arch amd64`) with `cmake --preset x64-release` and `cmake --build --preset x64-release`
+- `build.cmd [Release|Debug]`: runs `vcvars64.bat` and then CMake + Ninja in the same cmd session
 - Shaders are compiled at build time with `fxc` (SDK) and embedded as headers (no runtime compile)
 - The manifest declares `PerMonitorV2` DPI awareness → window coordinates and capture coordinates are both physical pixels
 
@@ -99,11 +99,13 @@ Build environment
 └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Frame loop
-1. Wait on `AcquireNextFrame(timeout)` or a window-change event (`MsgWaitForMultipleObjects`)
-2. If nothing changed, skip rendering → **0% idle load**
-3. If anything changed, refresh the window list → ①–⑤ → `Present(1, 0)`
-4. Cap the loop at the configured FPS (30/60)
+### Frame loop (as implemented in M1)
+1. Wait on `AcquireNextFrame(timeout)`. Windows can't move without the screen changing, so **window enumeration also runs only when a frame arrives** (no WinEvent hooks or polling)
+2. Window set or positions changed → upload the frame and render immediately
+3. Dirty rects overlap a window → upload the frame and run a **GPU probe**: compare the current edge samples with the samples behind the last rendered glow (2/255 threshold) and count the changed samples with an occlusion query (async, no CPU readback). Render only if something changed
+   - Why: in M1 testing, DWM reported the dirty rects for our own wallpaper Present **without excluding some windows** (e.g. `(0,0)-(3840,744)`), so dirty rects alone caused a feedback loop
+   - Side benefit: changes that don't reach the edges (typing text in the middle of a window, etc.) trigger no render either
+4. After a change, keep rendering at the FPS cap for 5τ (750 ms) until the color smoothing converges, then stop → **0 fps when the screen is static**
 
 ---
 
@@ -169,7 +171,7 @@ Build environment
 | Key | Default | Description |
 |---|---|---|
 | `enabled` | 1 | On/off |
-| `fps` | 30 | 30 / 60 |
+| `fps` | 60 | 30 / 60 (at 30, the glow visibly lags window drags, so the default is 60) |
 | `intensity` | 1.0 | Overall glow strength |
 | `radius` | 140 | Glow spread distance (px at 100% DPI) |
 | `falloff` | `inv_square` | `inv_square` / `exp` |
@@ -217,7 +219,7 @@ ambi-lightin/
 | Stage | Scope | Done when |
 |---|---|---|
 | **M0 Spikes** ✅ | ① Attach to WorkerW/Progman on build 26300 and draw a solid color behind the icons ② Receive frames with Desktop Duplication | Both verified on the real machine (**the biggest technical risk**, so resolve it first) — **passed 2026-11-29** |
-| **M1 MVP** | Window tracking + capture + ①②④⑤ glow, primary monitor, tray (on/off/exit) | A screen that looks like `example.jpg` |
+| **M1 MVP** ✅ | Window tracking + capture + ①②④⑤ glow, primary monitor, tray (on/off/exit) | A screen that looks like `example.jpg` — **done 2026-11-29**: glow verified in captures, tray verified manually, `renders=0` on a static screen. EMA ③, dithering and rounded corners pulled forward from M2 |
 | **M2 Quality** | Temporal EMA, dithering, rounded corners, pause conditions, Explorer restart / resolution change recovery, config.ini hot reload | Meets the §2 non-functional targets after 1 hour of normal use |
 | **M3 Expansion** | Multi-monitor (one duplication per output, mixed DPI), HDR, process exclusion, start with Windows | Works with 2 monitors at different DPI |
 | **M4 Distribution** | Release build, portable zip, (optional) installer | Runs on a clean PC |

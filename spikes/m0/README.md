@@ -4,7 +4,7 @@ Throwaway verification code. The real implementation (M1) lives in a separate `s
 
 ## Build / Run
 ```powershell
-.\spikes\m0\build.ps1                                   # VS2022 MSVC + bundled CMake/Ninja
+.\spikes\m0\build.cmd                                   # VS2022 MSVC (vcvars64) + bundled CMake/Ninja
 .\spikes\m0\build\spike_wallpaper.exe --seconds 20      # [--gdi] [--layered]
 .\spikes\m0\build\spike_capture.exe --seconds 8 --out capture.png
 ```
