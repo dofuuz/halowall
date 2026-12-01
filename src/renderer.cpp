@@ -359,16 +359,9 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         const float spacing = 2 * ((r - l) + (b - t)) / AMBI_EDGE_SAMPLES;
         const float boxLength = std::max(2 * spacing, s.inset);
         const float rect[4] = {l, t, r, b};
-        // Moving windows get more smoothing: their content is the same, so any change of the sampled colors is
-        // sampling jitter, and smoothing it costs no visible lag.
-        // Fresh windows take their samples as they are; otherwise unsettled samples are skipped (the colors
-        // freeze during a drag, when the content doesn't change anyway), and right after a move the colors
-        // catch up with the drag smoothing.
-        const bool recentlyMoved = slot.movedAt && GetTickCount64() - slot.movedAt < s.movingHoldMs;
-        const float alpha = slot.fresh            ? 1.0f
-                            : !samplesSettled_[i] ? 0.0f
-                            : recentlyMoved       ? s.emaAlphaMoving
-                                                  : s.emaAlpha;
+        // Fresh windows take their samples as they are; unsettled samples are skipped (the colors freeze
+        // during a drag, when the content doesn't change anyway).
+        const float alpha = slot.fresh ? 1.0f : samplesSettled_[i] ? s.emaAlpha : 0.0f;
         const float info[4] = {alpha, 0, s.inset, boxLength};
         memcpy(p.rects[i], rect, sizeof rect);
         memcpy(p.slotInfo[i], info, sizeof info);

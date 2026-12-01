@@ -113,11 +113,8 @@ void DisplayWorker::ApplyConfig() {
     glow_.compression = config_.compression;
     glow_.expFalloff = config_.expFalloff;
     const double frameMs = 1000.0 / config_.fps;
-    auto alpha = [&](double tauMs) { return tauMs > 0 ? static_cast<float>(1.0 - std::exp(-frameMs / tauMs)) : 1.0f; };
-    glow_.emaAlpha = alpha(config_.smoothingMs);
-    const double dragTau = std::max(config_.smoothingMs, config_.dragSmoothingMs);
-    glow_.emaAlphaMoving = alpha(dragTau);
-    glow_.movingHoldMs = static_cast<unsigned>(glow_.settleMs + 5 * dragTau);  // until the catch-up has converged
+    glow_.emaAlpha =
+        config_.smoothingMs > 0 ? static_cast<float>(1.0 - std::exp(-frameMs / config_.smoothingMs)) : 1.0f;
     tracker_.SetExclude(config_.exclude);
     restyle_ = true;
     forceUpload_ = true;  // edge samples depend on settings (inset), and are only taken from new frames
@@ -137,12 +134,11 @@ void DisplayWorker::Run() {
     unsigned content = 0, uploads = 0, probes = 0, probeHits = 0, renders = 0;
     std::vector<RECT> dirty;
 
-    // Render now, then keep rendering for a while so the color smoothing converges
-    // (after moves: until the window has settled and the drag smoothing has caught up).
+    // Render now, then keep rendering for a while so the color smoothing converges. After moves also past the
+    // settle time: our own presents keep frames coming, so the resample of the settled window happens.
     auto invalidate = [&](bool moved) {
         pending = true;
-        const double ms = moved ? glow_.settleMs + 5.0 * std::max(config_.smoothingMs, config_.dragSmoothingMs)
-                                : 5.0 * config_.smoothingMs;
+        const double ms = 5.0 * config_.smoothingMs + (moved ? glow_.settleMs + 2 * 1000.0 / config_.fps : 0);
         settleUntil = std::max(settleUntil, Clock::now() + std::chrono::duration_cast<Clock::duration>(Ms(ms)));
     };
 
