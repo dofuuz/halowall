@@ -3,3 +3,4 @@ build/
 *.afphoto
 plan/example.jpg
 *.log
+dist/

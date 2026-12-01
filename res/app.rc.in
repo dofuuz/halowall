@@ -1,0 +1,32 @@
+// Generated from res/app.rc.in by CMake.
+#include <winver.h>
+#include "version.h"
+
+AMBI_ICON_ID ICON "@CMAKE_SOURCE_DIR@/res/app.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION AMBI_VERSION_MAJOR, AMBI_VERSION_MINOR, AMBI_VERSION_PATCH, 0
+PRODUCTVERSION AMBI_VERSION_MAJOR, AMBI_VERSION_MINOR, AMBI_VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Ambi-Lightin: ambient window glow wallpaper"
+            VALUE "FileVersion", AMBI_VERSION_STRING
+            VALUE "InternalName", "ambi-lightin"
+            VALUE "OriginalFilename", "ambi-lightin.exe"
+            VALUE "ProductName", "Ambi-Lightin"
+            VALUE "ProductVersion", AMBI_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

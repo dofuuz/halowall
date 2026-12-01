@@ -20,6 +20,7 @@
 #include "config.h"
 #include "display_worker.h"
 #include "log.h"
+#include "version.h"
 
 namespace {
 
@@ -147,8 +148,11 @@ void App::AddTrayIcon() {
     icon_.uID = 1;
     icon_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     icon_.uCallbackMessage = kTrayMessage;
-    icon_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(icon_.szTip, L"Ambi-Lightin");
+    // Tray-sized image from the app icon (the resource holds 16-256 px).
+    icon_.hIcon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(AMBI_ICON_ID), IMAGE_ICON,
+                                                GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+    if (!icon_.hIcon) icon_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wcscpy_s(icon_.szTip, L"Ambi-Lightin " AMBI_VERSION_WSTRING);
     Shell_NotifyIconW(NIM_ADD, &icon_);
 }
 

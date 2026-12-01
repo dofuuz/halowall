@@ -1,0 +1,8 @@
+// Generated from res/version.h.in by CMake (project version).
+#pragma once
+#define AMBI_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define AMBI_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define AMBI_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define AMBI_VERSION_STRING "@PROJECT_VERSION@"
+#define AMBI_VERSION_WSTRING L"@PROJECT_VERSION@"
+#define AMBI_ICON_ID 1

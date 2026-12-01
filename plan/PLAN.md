@@ -254,7 +254,7 @@ ambi-lightin/
 | **M2.5 Glow look** ✅ | The 3 visual issues in §8.1 | Natural light spread, no dark gaps, bright windows don't blow out — **done 2026-12-01** (bloom, §5.4.1): in captures, light spreads smoothly in every direction with a monotonic falloff and no gap at window edges; GPU render 0.13–0.5 ms avg, working set 48–49 MB, private 78 MB (+8 MB). Visual sign-off by the user |
 | **M3 Expansion** ✅ | Multi-monitor (one duplication per output, mixed DPI), start with Windows. (Process exclusion was done in M2; HDR deferred to the backlog, §5.3) | Works with 2 monitors at different DPI — **done 2026-12-01** (§5.4.2): 3840×2160 @100% + 1920×1080 @100%→150%; both monitors glow, the idle monitor renders 0 fps, the scaling change was picked up within 3 s and rebuilt the monitors (dpi scale 1.50), windows dragged across monitors look right (user check). Start with Windows writes the HKCU `Run` value (user check) |
 | **M3.5 Drag flicker** ✅ | §8.2: window-aligned edge sampling (A), motion-aware smoothing (B, later removed), exact integration only if needed (C) — **A done 2026-12-01** (real content 1.5 → 0.15; slight flicker left without smoothing), **B done** (much reduced; slow drags of thin lines still flicker), **C done** (thin lines moving vertically 5.5 → 0.9) + **C2** (colors frozen while a window moves) — **done 2026-12-01**: no visible flicker in the user's drag check (dark Notepad with thin lines, slow vertical/diagonal drags) | Dragging a window with text/UI content shows no visible brightness pulsing; `tools/flicker_step.ps1` on a large real-content window: range ≤ 0.5 (sRGB 0–255, from 1.5), solid windows unchanged; GPU and memory within §2 |
-| **M4 Distribution** | Release build, portable zip, (optional) installer | Runs on a clean PC |
+| **M4 Distribution** 🔶 | Release build, portable zip (installer dropped: user decision), icon, version 0.1.0 | Runs on a clean PC — **implemented 2026-12-01** (§8.3): static CRT, exe depends on system DLLs only; the extracted zip runs from a new folder and creates a default config. **Awaiting a run on another PC** |
 
 ### 8.1 M2.5 Backlog: glow look (user feedback after M2, 2026-11-29)
 
@@ -335,6 +335,15 @@ What changed, and what each step showed:
 - Verified: step tests still converge to the same values after each move; idle renders 0; the user's drag check shows no flicker
 - `tools/flicker_drag.ps1` gained `-Vertical`, `-SubSteps` (mouse-like moves), `-Pattern image|lines2`; `tools/flicker_step.ps1` gained `-Pattern hlines` and `-Vertical`
 
+### 8.3 M4: distribution (2026-12-01)
+- User decisions: portable zip only (no installer: settings live in `%APPDATA%`, autostart is a tray toggle), an icon drawn by Claude, version 0.1.0, verification by static checks here plus a run on another PC (this PC is Windows 11 Home: no Windows Sandbox)
+- Static CRT (`CMAKE_MSVC_RUNTIME_LIBRARY` = `MultiThreaded`): before, the exe needed `MSVCP140`/`VCRUNTIME140*` (VC++ Redistributable); now `dumpbin /dependents` lists only system DLLs (d3d11, dxgi, dwmapi, user32, shell32, gdi32, ole32, wtsapi32, advapi32, kernel32, the shcore API set). Exe 344 KB
+- `res/app.rc.in` / `res/version.h.in` (configured from the CMake project version): icon and VERSIONINFO; tray tooltip "Ambi-Lightin 0.1.0"; the tray uses the icon's small size
+- Icon: `tools/make_icon.py` (Pillow + NumPy) renders `res/app.ico` at 16–256 px, each size drawn separately: a dark window with a light border and a hue-wheel glow around it (wider glow at tray sizes)
+- Packaging: `build.cmd Release dist` → `dist/ambi-lightin-0.1.0-win64.zip` (186 KB: exe + `res/README.txt`, an end-user README covering requirements, tray menu, settings, removal)
+- Verified here: the zip extracted into a new folder runs with no `config.ini` present (default file created, glow on both monitors, exit 0); the user's config was restored afterwards
+- Not done: memory with two monitors is above the single-monitor target (working set ~52–58 MB, private ~96–98 MB; each monitor has its own D3D11 device). Sharing one device per adapter would need a multithreaded device/context design; left as a known item
+
 ---
 
 ## 9. Risks
@@ -351,5 +360,5 @@ What changed, and what each step showed:
 
 ## 10. Open Items (decide later)
 - Whether to build a settings UI (MVP uses tray + INI; consider ImGui in M3 or later)
-- Distribution format (portable zip vs installer)
-- Product name and icon
+- ~~Distribution format~~ → portable zip (M4)
+- ~~Product name and icon~~ → Ambi-Lightin, generated icon (`tools/make_icon.py`, M4)
