@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <vector>
 
@@ -269,6 +270,18 @@ void DisplayWorker::Run() {
         // Windows that show our own glow through them (Window Peek, fully transparent windows) are treated as
         // hidden; otherwise their samples would feed our glow back into itself and drift to primary colors.
         if (const auto scores = renderer_.PollSeeThrough()) {
+            if (LogEnabled()) {  // debug (M5-1): every readback, per live window
+                char line[1024];
+                int n = snprintf(line, sizeof line, "[%d] st age=%ums:", index_, scores->glowAgeMs);
+                for (int i = 0; i < AMBI_MAX_WINDOWS && n < 900; ++i) {
+                    const WindowSlot& s = tracker_.Get()[i];
+                    if (!s.hwnd || s.gone || s.hwnd != scores->hwnds[i]) continue;
+                    char cls[32]{};
+                    GetClassNameA(s.hwnd, cls, 24);
+                    n += snprintf(line + n, sizeof line - n, " %s=%.2f", cls, scores->score[i]);
+                }
+                Log("%s", line);
+            }
             constexpr float kEnter = 0.5f, kLeave = 0.7f;  // share of pixels that are not exactly our output (measured: own content 0.87-1, Peek 0-0.4)
             for (int i = 0; i < AMBI_MAX_WINDOWS; ++i) {
                 WindowSlot& s = tracker_.GetMutable()[i];

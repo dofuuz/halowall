@@ -30,6 +30,7 @@ struct GpuTimeStats {
 struct SeeThroughScores {
     HWND hwnds[AMBI_MAX_WINDOWS]{};
     float score[AMBI_MAX_WINDOWS]{};
+    unsigned glowAgeMs = 0;  // debug: time since the glow last changed (render) when these samples were taken
 };
 
 struct SeeThroughStat {
@@ -155,11 +156,13 @@ private:
     struct SeeThroughReadback {
         ComPtr<ID3D11Texture2D> staging;
         HWND hwnds[AMBI_MAX_WINDOWS]{};
+        unsigned glowAgeMs = 0;
         unsigned long long order = 0;
         bool pending = false;
     };
     SeeThroughReadback readbacks_[3];
     unsigned long long readbackCounter_ = 0;
+    ULONGLONG lastRenderTick_ = 0;
     ComPtr<ID3D11Texture2D> diagStaging_;
     std::vector<float> diagPrev_;  // previous upload's samples, sRGB 0-255 luma per atlas texel
     RECT diagPrevRects_[AMBI_MAX_WINDOWS]{};

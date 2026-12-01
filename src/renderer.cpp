@@ -284,6 +284,7 @@ void Renderer::QueueSeeThroughReadback(const WindowTracker::Slots& slots) {
         ctx_->CopyResource(rb.staging.Get(), samplesTex_.Get());
         for (int i = 0; i < AMBI_MAX_WINDOWS; ++i) rb.hwnds[i] = slots[i].hwnd;
         rb.order = ++readbackCounter_;
+        rb.glowAgeMs = static_cast<unsigned>(GetTickCount64() - lastRenderTick_);
         rb.pending = true;
         return;
     }
@@ -310,6 +311,7 @@ std::optional<SeeThroughScores> Renderer::PollSeeThrough() {
                 }
             }
             scores.hwnds[y] = rb.hwnds[y];
+            scores.glowAgeMs = rb.glowAgeMs;
             scores.score[y] = known >= kAtlasW / 4 ? sum / known : -1;  // -1: too dark to tell
         }
         ctx_->Unmap(rb.staging.Get(), 0);
@@ -475,6 +477,7 @@ void Renderer::Pass(ID3D11RenderTargetView* rtv, UINT w, UINT h, ID3D11PixelShad
 }
 
 void Renderer::Render(const WindowTracker::Slots& slots, const GlowSettings& s) {
+    lastRenderTick_ = GetTickCount64();
     TimerBegin(render_);
     SetParams(slots, s);
     Pass(atlasRtv_.Get(), kAtlasW, kAtlasH, emaPs_.Get(), samplesSrv_.Get(), emaBlend_.Get());
