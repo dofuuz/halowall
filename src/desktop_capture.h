@@ -4,13 +4,13 @@
 #include <wrl/client.h>
 #include <vector>
 
-// DXGI Desktop Duplication of the primary monitor. Also owns the D3D11 device, which has to live
+// DXGI Desktop Duplication of one monitor. Also owns the D3D11 device, which has to live
 // on the adapter driving that monitor.
 class DesktopCapture {
 public:
     enum class Result { Timeout, Content, PointerOnly, Lost };
 
-    bool Init();
+    bool Init(HMONITOR monitor);
     bool Duplicate();  // (re)creates the duplication; may fail transiently (secure desktop, mode change)
     bool HasDuplication() const { return dup_ != nullptr; }
     void ResetDuplication();

@@ -117,7 +117,7 @@ Build environment
   → The dev machine is 26300, so **M0 must verify this on the real machine first**. Keep both paths and branch on the build number or by detecting the window structure
   → **M0 result (verified on 26300)**: after `0x052C`, if Progman has a WorkerW child, use `SetParent(Progman)` + `SetWindowPos(insertAfter=SHELLDLL_DefView)`. The D3D11 flip swap chain works without `WS_EX_LAYERED`. Details: [spikes/m0/README.md](../spikes/m0/README.md)
 - Explorer restart: receive the `RegisterWindowMessage(L"TaskbarCreated")` message and reattach
-- Output window = a child covering the whole virtual screen; the MVP renders only the primary monitor area
+- Output window = one child per monitor, covering that monitor (M3); the MVP covered only the primary monitor
 
 ### 5.2 Window tracking (WindowTracker)
 - Inclusion conditions: `IsWindowVisible` ∧ `!IsIconic` ∧ `DWMWA_CLOAKED == 0` (other virtual desktops, hidden UWP) ∧ not `WS_EX_TOOLWINDOW` ∧ minimum size (e.g. 64×64) ∧ not our own window, the taskbar or Progman
@@ -138,7 +138,7 @@ Build environment
 - The glow only shows in visible desktop areas, so "sampling the colors of what is actually visible" is physically natural too → Desktop Duplication is enough
 - Handle `DXGI_ERROR_ACCESS_LOST` (resolution change, UAC secure desktop, etc.) → recreate the duplication
 - Create the D3D11 device on the adapter that owns the output (the error case on hybrid-GPU laptops)
-- HDR: later, support FP16 frames with `IDXGIOutput5::DuplicateOutput1` (M3)
+- HDR: later, support FP16 frames with `IDXGIOutput5::DuplicateOutput1` (deferred from M3 to the backlog: the user doesn't use Windows HDR; with HDR on, the B8G8R8A8 duplication still gets DWM's SDR conversion)
 - Keep WGC as a fallback option (M3+, only if needed)
 
 ### 5.4 Glow algorithm (Renderer)
@@ -170,6 +170,16 @@ Build environment
 - Session locked (`WTSRegisterSessionNotification`), display off (`GUID_CONSOLE_DISPLAY_STATE`), user turned it off → release capture
 - Battery saver fps cap: not implemented (low value on the desktop dev machine; revisit if needed)
 
+### 5.4.2 Multi-monitor (as implemented in M3)
+- **One worker thread per monitor** (`DisplayWorker`), each with its own D3D11 device on the adapter driving that monitor, Desktop Duplication, wallpaper child window, window tracker and renderer — the structure of Microsoft's DDA sample. An idle monitor sleeps in `AcquireNextFrame`, a busy one never delays another, and a single-monitor setup behaves exactly as before
+- The main thread keeps the tray, config file, lock/display-off notifications and the monitor layout. Config and on/off/suspend state are pushed to the workers (mutex + version counter, wake event)
+- Per-monitor DPI: `radius` and `inset` are scaled by each monitor's own DPI
+- Layout changes: `WM_DISPLAYCHANGE` → restart every worker; `WM_DPICHANGED`/`WM_SETTINGCHANGE` and a 3 s check compare the layout (rects + DPI, `EnumDisplayMonitors`) and restart on a difference (scaling changes don't reliably reach a hidden window)
+- Explorer restart → each worker rebuilds; device removal / lost wallpaper window → only that worker rebuilds
+- Pause when covered (§5.5) is per monitor: a maximized window stops only its monitor's capture
+- **Limitation**: glow doesn't cross monitor boundaries. A window near the edge of monitor A doesn't light up monitor B, since B's capture doesn't contain that window's colors (sampling there would pick up our own glow). A window spanning both monitors glows on each from its visible part
+- Memory: each extra monitor adds a D3D11 device and its textures (1920×1080 second monitor: private memory 78 → ~100 MB, working set unchanged at ~49 MB)
+
 ### 5.5.1 Recovery (as implemented in M2)
 - `TaskbarCreated` (Explorer restart), `WM_DISPLAYCHANGE`/`WM_DPICHANGED`, lost wallpaper window (`!IsWindow`), `DXGI_ERROR_DEVICE_REMOVED/RESET` → tear down device, capture, wallpaper window and renderer, rebuild them (retry every 1 s on failure)
 
@@ -200,7 +210,7 @@ Build environment
 
 > `pause_fullscreen` was dropped in M2: when windows and taskbars cover the desktop (≥ 99.5%), there's nothing to light up, so capture always stops. The file is UTF-16 (BOM) and is created with defaults and comments on first run.
 
-Tray menu: on/off · intensity presets (low/medium/high) · open settings file · start with Windows (HKCU `Run`) · exit
+Tray menu: on/off · intensity presets (low/medium/high) · open settings file · start with Windows (HKCU `Run` value `Ambi-Lightin` = quoted exe path; off by default, the check mark reflects the registry) · exit
 
 ---
 
@@ -219,7 +229,8 @@ ambi-lightin/
 │  ├─ glow.hlsl               # ④ PS
 │  └─ composite.hlsl          # ⑤ PS (+ fullscreen VS)
 ├─ src/
-│  ├─ main.cpp                # entry point, message loop, frame loop
+│  ├─ main.cpp                # entry point, tray, config, monitor layout, autostart
+│  ├─ display_worker.{h,cpp}  # per-monitor thread: capture → render loop (M3)
 │  ├─ wallpaper_host.{h,cpp}  # WorkerW/Progman attach, Explorer restart recovery
 │  ├─ window_tracker.{h,cpp}  # window enumeration, filtering, WinEvent hooks, slot management
 │  ├─ desktop_capture.{h,cpp} # DXGI Desktop Duplication
@@ -240,8 +251,8 @@ ambi-lightin/
 | **M0 Spikes** ✅ | ① Attach to WorkerW/Progman on build 26300 and draw a solid color behind the icons ② Receive frames with Desktop Duplication | Both verified on the real machine (**the biggest technical risk**, so resolve it first) — **passed 2026-11-29** |
 | **M1 MVP** ✅ | Window tracking + capture + ①②④⑤ glow, primary monitor, tray (on/off/exit) | A screen that looks like `example.jpg` — **done 2026-11-29**: glow verified in captures, tray verified manually, `renders=0` on a static screen. EMA ③, dithering and rounded corners pulled forward from M2 |
 | **M2 Quality** ✅ | Temporal EMA, dithering, rounded corners, pause conditions, Explorer restart / resolution change recovery, config.ini hot reload | Meets the §2 non-functional targets after 1 hour of normal use — **done 2026-11-29**: GPU upload 0.03 / render 0.09 ms (avg), working set 46–55 MB, private memory 63–71 MB (from 103 MB). Manually verified: pause on maximize, Explorer restart, resolution change (3840×2160 → 3440×1440 rebuild), lock, tray presets / settings file |
-| **M2.5 Glow look** 🔶 | The 3 visual issues in §8.1 | Natural light spread, no dark gaps, bright windows don't blow out — **implemented 2026-12-01** (bloom, §5.4.1): in captures, light spreads smoothly in every direction with a monotonic falloff and no gap at window edges; GPU render 0.13–0.5 ms avg, working set 48–49 MB, private 78 MB (+8 MB). **Awaiting the user's visual sign-off** |
-| **M3 Expansion** | Multi-monitor (one duplication per output, mixed DPI), HDR, process exclusion, start with Windows | Works with 2 monitors at different DPI |
+| **M2.5 Glow look** ✅ | The 3 visual issues in §8.1 | Natural light spread, no dark gaps, bright windows don't blow out — **done 2026-12-01** (bloom, §5.4.1): in captures, light spreads smoothly in every direction with a monotonic falloff and no gap at window edges; GPU render 0.13–0.5 ms avg, working set 48–49 MB, private 78 MB (+8 MB). Visual sign-off by the user |
+| **M3 Expansion** ✅ | Multi-monitor (one duplication per output, mixed DPI), start with Windows. (Process exclusion was done in M2; HDR deferred to the backlog, §5.3) | Works with 2 monitors at different DPI — **done 2026-12-01** (§5.4.2): 3840×2160 @100% + 1920×1080 @100%→150%; both monitors glow, the idle monitor renders 0 fps, the scaling change was picked up within 3 s and rebuilt the monitors (dpi scale 1.50), windows dragged across monitors look right (user check). Start with Windows writes the HKCU `Run` value (user check) |
 | **M4 Distribution** | Release build, portable zip, (optional) installer | Runs on a clean PC |
 
 ### 8.1 M2.5 Backlog: glow look (user feedback after M2, 2026-11-29)

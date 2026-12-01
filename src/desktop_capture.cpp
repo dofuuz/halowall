@@ -4,10 +4,9 @@
 
 using Microsoft::WRL::ComPtr;
 
-bool DesktopCapture::Init() {
+bool DesktopCapture::Init(HMONITOR monitor) {
     ComPtr<IDXGIFactory1> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
-    const HMONITOR primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
 
     ComPtr<IDXGIAdapter1> adapter;
     ComPtr<IDXGIAdapter1> ad;
@@ -15,7 +14,7 @@ bool DesktopCapture::Init() {
         ComPtr<IDXGIOutput> out;
         for (UINT j = 0; ad->EnumOutputs(j, &out) != DXGI_ERROR_NOT_FOUND; ++j) {
             DXGI_OUTPUT_DESC desc;
-            if (SUCCEEDED(out->GetDesc(&desc)) && desc.Monitor == primary && SUCCEEDED(out.As(&output_))) {
+            if (SUCCEEDED(out->GetDesc(&desc)) && desc.Monitor == monitor && SUCCEEDED(out.As(&output_))) {
                 adapter = ad;
                 rect_ = desc.DesktopCoordinates;
                 break;
