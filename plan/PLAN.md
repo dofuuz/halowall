@@ -206,6 +206,7 @@ Build environment
 | `saturation` | 1.2 | Color saturation boost |
 | `compression` | 1.0 | Tone compression of bright light, `L / (1 + k·L)` (0 = linear). Added in M2.5 |
 | `smoothing_ms` | 150 | Color-change smoothing time constant |
+| `drag_smoothing_ms` | 30 | Smoothing while a window is being moved and for 5× this after its last move (hides sampling jitter; the content doesn't change during a drag, so there is no visible lag). Added in M3.5 |
 | `exclude` | (empty) | Process names to exclude (comma-separated) |
 
 > `pause_fullscreen` was dropped in M2: when windows and taskbars cover the desktop (≥ 99.5%), there's nothing to light up, so capture always stops. The file is UTF-16 (BOM) and is created with defaults and comments on first run.
@@ -253,7 +254,7 @@ ambi-lightin/
 | **M2 Quality** ✅ | Temporal EMA, dithering, rounded corners, pause conditions, Explorer restart / resolution change recovery, config.ini hot reload | Meets the §2 non-functional targets after 1 hour of normal use — **done 2026-11-29**: GPU upload 0.03 / render 0.09 ms (avg), working set 46–55 MB, private memory 63–71 MB (from 103 MB). Manually verified: pause on maximize, Explorer restart, resolution change (3840×2160 → 3440×1440 rebuild), lock, tray presets / settings file |
 | **M2.5 Glow look** ✅ | The 3 visual issues in §8.1 | Natural light spread, no dark gaps, bright windows don't blow out — **done 2026-12-01** (bloom, §5.4.1): in captures, light spreads smoothly in every direction with a monotonic falloff and no gap at window edges; GPU render 0.13–0.5 ms avg, working set 48–49 MB, private 78 MB (+8 MB). Visual sign-off by the user |
 | **M3 Expansion** ✅ | Multi-monitor (one duplication per output, mixed DPI), start with Windows. (Process exclusion was done in M2; HDR deferred to the backlog, §5.3) | Works with 2 monitors at different DPI — **done 2026-12-01** (§5.4.2): 3840×2160 @100% + 1920×1080 @100%→150%; both monitors glow, the idle monitor renders 0 fps, the scaling change was picked up within 3 s and rebuilt the monitors (dpi scale 1.50), windows dragged across monitors look right (user check). Start with Windows writes the HKCU `Run` value (user check) |
-| **M3.5 Drag flicker** 🔶 | §8.2: window-aligned edge sampling (A), motion-aware smoothing (B), exact integration only if needed (C) — **A done 2026-12-01** (real content 1.5 → 0.15; slight flicker left without smoothing), B next | Dragging a window with text/UI content shows no visible brightness pulsing; `tools/flicker_step.ps1` on a large real-content window: range ≤ 0.5 (sRGB 0–255, from 1.5), solid windows unchanged; GPU and memory within §2 |
+| **M3.5 Drag flicker** 🔶 | §8.2: window-aligned edge sampling (A), motion-aware smoothing (B), exact integration only if needed (C) — **A done 2026-12-01** (real content 1.5 → 0.15; slight flicker left without smoothing), **B done** (much reduced; slow drags of thin lines still flicker), C next | Dragging a window with text/UI content shows no visible brightness pulsing; `tools/flicker_step.ps1` on a large real-content window: range ≤ 0.5 (sRGB 0–255, from 1.5), solid windows unchanged; GPU and memory within §2 |
 | **M4 Distribution** | Release build, portable zip, (optional) installer | Runs on a clean PC |
 
 ### 8.1 M2.5 Backlog: glow look (user feedback after M2, 2026-11-29)
@@ -316,6 +317,10 @@ What changed, and what each step showed:
 - Remaining on stripes: a smaller 4 px-periodic term from reading 4 px texels at sub-texel positions; only step C (full-res, window-aligned) removes it entirely. Real content is at the noise floor, so C stays on hold unless the user still sees flicker
 - Cost: GPU upload 0.021 → 0.036 ms, render 0.09 → 0.10 ms (avg, 4K + 1080p)
 - User check after A: slight flicker remains with `smoothing_ms=0`; it disappears with `smoothing_ms=20` → residual is small frame-to-frame jitter. Decision: do B (smooth only moving windows), keep C on hold
+
+**Step B (2026-12-01)**: per-slot EMA blend in `slotInfo.x` — fresh → 1, moving → `drag_smoothing_ms` (default 30 ms, never less than `smoothing_ms`), still → `smoothing_ms`. "Moving" = rect changed within the last 5 × the drag time constant (`WindowSlot::movedAt`), not just since the last render: a real mouse drag has frames without movement, and snapping to the raw samples there would bring the jitter back. After a move the worker keeps rendering for the same 5τ, so the colors converge before rendering stops (idle still 0 renders)
+- Automated measurement can't isolate it: in `tools/flicker_drag.ps1` the probe beside a moving window mostly sees the glow's position lag/timing (±3 levels with B on or off), and the probe parallel to the motion was already ~0.25/frame after A. Verified by the user's drag check instead
+- User check after B: flicker much reduced, but still visible when slowly dragging (vertically/diagonally) a window with thin white horizontal lines on black (e.g. dark Notepad text). Cause: the remaining 4 px-grid term of A at slow speed pulses at ~15 Hz (period 4 frames), which 30 ms smoothing only attenuates ~3×. Decision: do C
 
 ---
 

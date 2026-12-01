@@ -29,6 +29,8 @@ constexpr wchar_t kDefaultFile[] =
     L"compression=1.0\r\n"
     L"; color smoothing time constant in ms (0 = none)\r\n"
     L"smoothing_ms=150\r\n"
+    L"; smoothing time constant in ms while a window is being moved (hides flicker; 0 = none)\r\n"
+    L"drag_smoothing_ms=30\r\n"
     L"; process names that never glow, comma separated (e.g. obs64.exe, vlc.exe)\r\n"
     L"exclude=\r\n";
 
@@ -87,6 +89,7 @@ Config ConfigFile::Load() const {
     c.saturation = ReadFloat(p, L"saturation", c.saturation, 0, 3);
     c.compression = ReadFloat(p, L"compression", c.compression, 0, 10);
     c.smoothingMs = ReadFloat(p, L"smoothing_ms", c.smoothingMs, 0, 5000);
+    c.dragSmoothingMs = ReadFloat(p, L"drag_smoothing_ms", c.dragSmoothingMs, 0, 5000);
 
     wchar_t buf[1024]{};
     GetPrivateProfileStringW(kSection, L"falloff", L"inv_square", buf, 64, p);

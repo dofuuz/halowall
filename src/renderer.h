@@ -11,7 +11,9 @@ struct GlowSettings {
     float saturation = 1.2f;
     float compression = 1.0f;  // tone compression of the light (0 = linear)
     float inset = 24;          // how far inside the window edge colors are sampled, px
-    float emaAlpha = 1.0f;     // per-render blend factor toward newly sampled edge colors
+    float emaAlpha = 1.0f;     // per-render blend factor toward newly sampled edge colors (still windows)
+    float emaAlphaMoving = 1.0f;  // the same for windows being moved/resized ...
+    unsigned movingHoldMs = 0;    // ... and for this long after their last move (drags pause between frames)
     bool expFalloff = false;
 };
 

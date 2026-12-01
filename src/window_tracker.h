@@ -11,6 +11,7 @@ struct WindowSlot {
     RECT rect{};          // visible bounds (DWM extended frame), screen px
     int z = 0;            // stacking position among tracked windows, 0 = topmost
     bool fresh = false;   // newly assigned: edge colors must not be blended with the slot's old contents
+    ULONGLONG movedAt = 0;  // GetTickCount64() of the last move or resize (0 = never)
 };
 
 // Visible top-level windows, each pinned to a stable slot (= edge atlas row) for as long as it lives.
@@ -20,7 +21,7 @@ public:
 
     // Re-enumerates windows touching `area`. Returns true if any window appeared, vanished, moved or restacked.
     bool Update(const RECT& area);
-    void ClearFresh();
+    void MarkRendered();  // clears fresh
     const Slots& Get() const { return slots_; }
     int Count() const;
 

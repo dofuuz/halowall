@@ -32,7 +32,7 @@ float4 main(VsOut i) : SV_Target {
     uint slot = (uint)i.pos.y;
     float4 r = rects[slot];
     if (r.z <= r.x) discard;
-    float4 info = slotInfo[slot];  // x: fresh, y: tap lod, z: inset px, w: box length along the edge px
+    float4 info = slotInfo[slot];  // x: EMA blend, y: tap lod, z: inset px, w: box length along the edge px
 
     float2 p, along, inward;
     PerimeterFrame(r, i.pos.x / AMBI_EDGE_SAMPLES, p, along, inward);
@@ -53,5 +53,5 @@ float4 main(VsOut i) : SV_Target {
         float2 q = clamp(p + along * u + inward * v, lo, hi);  // corners: fold onto the inner rect
         c += desktop.SampleLevel(linearClamp, q / screenSize, info.y).rgb;
     }
-    return float4(c / (kTaps * kTaps), info.x > 0.5 ? 1.0 : emaAlpha);
+    return float4(c / (kTaps * kTaps), info.x);
 }

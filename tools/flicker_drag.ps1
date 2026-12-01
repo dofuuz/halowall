@@ -1,4 +1,4 @@
-param([string]$Out, [int]$W = 300, [int]$H = 150, [string]$Pattern = 'solid', [int]$Speed = 12, [int]$Frames = 70, [int]$X0 = 4400, [int]$Y0 = 30)
+param([string]$Out, [int]$W = 300, [int]$H = 150, [string]$Pattern = 'solid', [int]$Speed = 12, [int]$Frames = 75, [int]$X0 = 4400, [int]$Y0 = 30)
 # Usage: run while ambi-lightin is running; X0/Y0 = screen px of a free desktop area (defaults: a secondary monitor at x=3840).
 # Moves a test window at constant speed (px per ~16 ms) and samples the glow at window-relative points while moving.
 Add-Type -TypeDefinition @"
@@ -37,17 +37,24 @@ function Luma([int]$px, [int]$py) {
   return $s / 49
 }
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-$bot = @(); $top = @()
+$series = @{ below = @(); right = @() }
 for ($k = 0; $k -lt $Frames; $k++) {
   while ($sw.Elapsed.TotalMilliseconds -lt $k * 16.7) { }
   $x = $x0 + $k * $Speed
   [U2]::SetWindowPos($f.Handle, [IntPtr](-1), $x, $y0, $W, $H, 0x50) | Out-Null
   [System.Windows.Forms.Application]::DoEvents()
-  if ($k -ge 10) { $bot += Luma ($x + $W / 2) ($y0 + $H + 30) }
+  if ($k -ge 15) {  # skip the start: the glow is still catching up with the motion
+    $series.below += Luma ($x + $W / 2) ($y0 + $H + 30)
+    $series.right += Luma ($x + $W + 40) ($y0 + $H / 2)
+  }
 }
 $f.Close()
-$bot | Set-Content $Out
-$m = ($bot | Measure-Object -Average -Minimum -Maximum)
-$d = for ($i = 1; $i -lt $bot.Count; $i++) { [math]::Abs($bot[$i] - $bot[$i-1]) }
-$md = ($d | Measure-Object -Average -Maximum)
-"{0}: below-center luma mean {1:N1} min {2:N1} max {3:N1} | frame-to-frame change avg {4:N2} max {5:N2}" -f $Pattern, $m.Average, $m.Minimum, $m.Maximum, $md.Average, $md.Maximum
+$lines = for ($i = 0; $i -lt $series.below.Count; $i++) { "{0},{1}" -f $series.below[$i], $series.right[$i] }
+@("below,right") + $lines | Set-Content $Out
+foreach ($name in 'below', 'right') {
+  $v = $series[$name]
+  $m = ($v | Measure-Object -Average -Minimum -Maximum)
+  $d = for ($i = 1; $i -lt $v.Count; $i++) { [math]::Abs($v[$i] - $v[$i-1]) }
+  $md = ($d | Measure-Object -Average -Maximum)
+  "{0} {1,-5}: luma mean {2:N1} min {3:N1} max {4:N1} | frame-to-frame change avg {5:N2} max {6:N2}" -f $Pattern, $name, $m.Average, $m.Minimum, $m.Maximum, $md.Average, $md.Maximum
+}

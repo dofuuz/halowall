@@ -3,6 +3,7 @@
 #include <psapi.h>
 #include <shellscalingapi.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <vector>
@@ -112,7 +113,11 @@ void DisplayWorker::ApplyConfig() {
     glow_.compression = config_.compression;
     glow_.expFalloff = config_.expFalloff;
     const double frameMs = 1000.0 / config_.fps;
-    glow_.emaAlpha = config_.smoothingMs > 0 ? static_cast<float>(1.0 - std::exp(-frameMs / config_.smoothingMs)) : 1.0f;
+    auto alpha = [&](double tauMs) { return tauMs > 0 ? static_cast<float>(1.0 - std::exp(-frameMs / tauMs)) : 1.0f; };
+    glow_.emaAlpha = alpha(config_.smoothingMs);
+    const double dragTau = std::max(config_.smoothingMs, config_.dragSmoothingMs);
+    glow_.emaAlphaMoving = alpha(dragTau);
+    glow_.movingHoldMs = static_cast<unsigned>(5 * dragTau);  // until the smoothing has converged
     tracker_.SetExclude(config_.exclude);
     restyle_ = true;
 }
@@ -129,10 +134,12 @@ void DisplayWorker::Run() {
     unsigned content = 0, uploads = 0, probes = 0, probeHits = 0, renders = 0;
     std::vector<RECT> dirty;
 
-    // Render now, then keep rendering for a while so the color smoothing converges.
-    auto invalidate = [&] {
+    // Render now, then keep rendering for a while so the color smoothing converges
+    // (after moves, the stronger drag smoothing).
+    auto invalidate = [&](bool moved) {
         pending = true;
-        settleUntil = Clock::now() + std::chrono::duration_cast<Clock::duration>(Ms(5.0 * config_.smoothingMs));
+        const double tau = moved ? std::max(config_.smoothingMs, config_.dragSmoothingMs) : config_.smoothingMs;
+        settleUntil = std::max(settleUntil, Clock::now() + std::chrono::duration_cast<Clock::duration>(Ms(5.0 * tau)));
     };
 
     while (!stop_) {
@@ -199,7 +206,7 @@ void DisplayWorker::Run() {
 
         if (restyle_) {  // new settings: re-render the frame we have
             restyle_ = false;
-            if (haveFrame) invalidate();
+            if (haveFrame) invalidate(false);
         }
 
         if (!capture_.HasDuplication() && !capture_.Duplicate()) {
@@ -231,7 +238,7 @@ void DisplayWorker::Run() {
                 renderer_.UploadFrame(capture_.Frame());
                 haveFrame = true;
                 forceUpload_ = false;
-                invalidate();
+                invalidate(moved);
                 ++uploads;
             } else if (DirtyTouchesWindows(dirty, tracker_.Get())) {
                 // Dirty rects also cover our own wallpaper, so they only say "maybe".
@@ -248,7 +255,7 @@ void DisplayWorker::Run() {
             ++probes;
             if (*changed) {
                 ++probeHits;
-                invalidate();
+                invalidate(false);
             }
         }
         if (probeWanted && !renderer_.ProbePending()) {
@@ -261,7 +268,7 @@ void DisplayWorker::Run() {
             renderer_.Render(tracker_.Get(), glow_);
             const HRESULT hr = renderer_.Present();
             if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) rebuild_ = true;
-            tracker_.ClearFresh();
+            tracker_.MarkRendered();
             lastRender = now;
             pending = false;
             ++renders;

@@ -22,7 +22,7 @@ struct alignas(16) GpuParams {
     float intensity;
     float saturation;
     float compression;
-    float emaAlpha;
+    float unused0;
     uint32_t windowCount;
     uint32_t pad0;
     float levelWeights[AMBI_MAX_LEVELS];
@@ -198,7 +198,7 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     smp.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
     if (FAILED(dev_->CreateSamplerState(&smp, &linearWrapU_))) return false;
 
-    // atlas = new * a + old * (1 - a); a comes from the shader (1 for fresh slots).
+    // atlas = new * a + old * (1 - a); a comes from the shader (per slot: fresh, moving or still).
     D3D11_BLEND_DESC blend{};
     auto& rt = blend.RenderTarget[0];
     rt.BlendEnable = TRUE;
@@ -285,7 +285,6 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     p.intensity = s.intensity;
     p.saturation = s.saturation;
     p.compression = s.compression;
-    p.emaAlpha = s.emaAlpha;
     memcpy(p.levelWeights, levelWeights_, sizeof levelWeights_);
     for (uint32_t i = 0; i < AMBI_MAX_WINDOWS; ++i)
         if (slots[i].hwnd) p.zOrder[p.windowCount++] = i;
@@ -305,7 +304,11 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         const float boxLength = std::max(2 * spacing, s.inset);
         const float tapLod = std::max(std::log2(s.inset / 32), kDownscaleLog2);  // full-res terms; inset <= boxLength
         const float rect[4] = {l, t, r, b};
-        const float info[4] = {slot.fresh ? 1.0f : 0.0f, tapLod - kDownscaleLog2, s.inset, boxLength};
+        // Moving windows get more smoothing: their content is the same, so any change of the sampled colors is
+        // sampling jitter, and smoothing it costs no visible lag.
+        const bool moving = slot.movedAt && GetTickCount64() - slot.movedAt < s.movingHoldMs;
+        const float alpha = slot.fresh ? 1.0f : moving ? s.emaAlphaMoving : s.emaAlpha;
+        const float info[4] = {alpha, tapLod - kDownscaleLog2, s.inset, boxLength};
         memcpy(p.rects[i], rect, sizeof rect);
         memcpy(p.slotInfo[i], info, sizeof info);
     }
