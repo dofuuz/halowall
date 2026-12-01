@@ -257,7 +257,7 @@ ambi-lightin/
 | **M3 Expansion** ✅ | Multi-monitor (one duplication per output, mixed DPI), start with Windows. (Process exclusion was done in M2; HDR deferred to the backlog, §5.3) | Works with 2 monitors at different DPI — **done 2026-12-01** (§5.4.2): 3840×2160 @100% + 1920×1080 @100%→150%; both monitors glow, the idle monitor renders 0 fps, the scaling change was picked up within 3 s and rebuilt the monitors (dpi scale 1.50), windows dragged across monitors look right (user check). Start with Windows writes the HKCU `Run` value (user check) |
 | **M3.5 Drag flicker** ✅ | §8.2: window-aligned edge sampling (A), motion-aware smoothing (B, later removed), exact integration only if needed (C) — **A done 2026-12-01** (real content 1.5 → 0.15; slight flicker left without smoothing), **B done** (much reduced; slow drags of thin lines still flicker), **C done** (thin lines moving vertically 5.5 → 0.9) + **C2** (colors frozen while a window moves) — **done 2026-12-01**: no visible flicker in the user's drag check (dark Notepad with thin lines, slow vertical/diagonal drags) | Dragging a window with text/UI content shows no visible brightness pulsing; `tools/flicker_step.ps1` on a large real-content window: range ≤ 0.5 (sRGB 0–255, from 1.5), solid windows unchanged; GPU and memory within §2 |
 | **M4 Distribution** 🔶 | Release build, portable zip (installer dropped: user decision), icon, version 0.1.0 | Runs on a clean PC — **implemented 2026-12-01** (§8.3): static CRT, exe depends on system DLLs only; the extracted zip runs from a new folder and creates a default config. **Awaiting a run on another PC** |
-| **M5 Behaviour fixes** | §8.4 items 1–3: Window Peek feedback, fade on show/hide (minimize, maximize, open, close), HDR check | No glow left behind peeked-away windows; glow fades with the window animations; HDR brightness explained (and matched, if it is ours to fix) |
+| **M5 Behaviour fixes** 🔶 | §8.4 items 1–3, worked one at a time (§8.5): fade on show/hide (**done**), Window Peek feedback (partly working), HDR (difference confirmed) | No glow left behind peeked-away windows; glow fades with the window animations; HDR looks like SDR mode |
 | **M6 Product** 🔶 | §8.4 items 4–5: name (**done: HaloWall**), settings window (native Win32, English) | Name decided and applied (exe, config folder, autostart value, docs); settings window covers every config key with live preview |
 
 ### 8.1 M2.5 Backlog: glow look (user feedback after M2, 2026-11-29)
@@ -375,6 +375,30 @@ What changed, and what each step showed:
 **5. Settings window** (feature)
 - Options: native Win32 dialog (trackbars, combo boxes, edit for the exclude list; comctl32 v6 for the modern look; no dependencies, small) vs Dear ImGui on our D3D11 device (faster to build, non-native look, +~0.3–0.5 MB). Either way: opened from the tray, changes apply live (the config hot reload already exists), OK/Apply saves, Cancel restores
 - Complexity: medium (native) / low–medium (ImGui)
+
+### 8.5 M5 progress and next steps (2026-12-01)
+
+Work one item at a time (user request): finish, verify with the user, commit, then the next.
+
+**M5-2 Fade on show/hide: done (user check: works)**
+- Per-slot presence (0..1) animated over `fade_ms` (new key, default 200 ms). Windows that vanish (minimize, close) stay as ghosts (last rect, frozen colors) until faded out, and stop occluding the windows below as they fade; windows that appear or come back fade in; slots are released once faded. Measured with `tools/fade_test.ps1`: minimize 115 → 0 and restore 0 → 115 sRGB levels, each over ~300 ms (detection + fade)
+- Bug found on the way, present since M1: the frame-wait timeout mixed `Ms` with the clock's nanosecond duration, so `.count()` was in ns and the wait ~10⁶× too long (`timeout 1312867`). Our own presents usually brought a frame and hid it; on a monitor with no other windows a fade stalled for > 1 s. Fixed (explicit `Ms(...)`)
+
+**M5-1 Window Peek: partly working (user check: depends on the window)**
+- Inspection data: no window attribute or window list change marks Peek (`peek_logger`: only 0-size XAML popups come and go), so detection has to come from the capture
+- First test (colour distance between window pixels and our glow) gave false positives: the glow under a flat window has that window's colour (a solid orange test window was flagged)
+- Current test: fingerprint of our own output: composite dithers with a fixed per-pixel pattern, so the exact bytes we put on screen are known; per edge sample, the share of judged pixels (brighter than 6/255) that don't match within ±1 byte is the score (0 = shows our output). Peek test: transparent windows 0–0.4, normal windows 0.87–1. Enter < 0.5, leave > 0.7; asynchronous readback (ring of 3 staging copies) to the worker
+- User check: some windows behave correctly, some toggle their glow on and off, some still drift to one colour. Log: e.g. Windows Terminal alternates on (0.449) / off (0.722) every readback; Firefox and VS Code toggle 200+ times
+- Suspected causes, to verify one by one:
+  1. Decision ↔ measurement loop: switching a window's glow off changes the glow under it while fading; the captured frame shows an older glow than the one we compare against (glowTex is overwritten every render), so matching drops and the decision flips back
+  2. Partly transparent windows (Terminal background opacity/acrylic, Mica/acrylic title bars) blend our glow with their content: scores land between the thresholds
+  3. Windows that stay undetected while transparent keep the feedback loop (saturation boost each pass) → colour drift
+- Next steps: (a) log per-window score with the glow state (stable vs fading) to confirm cause 1; (b) compare against the glow that is actually on screen (keep the previous glow texture(s), take the best match) and/or only judge while the glow under a window is stable, plus a minimum hold time per decision; (c) check scores of partly transparent windows and set the policy (judge only window regions without blending, or treat as opaque); (d) only if drift remains: a guard against colour runaway
+- Until fixed, the see-through decision could be switched off (scores still logged) so the fade work can be committed without the toggling
+
+**M5-3 HDR: difference confirmed (user screenshots: brighter, less saturated with HDR on)**
+- Log (new `display:` line per monitor build, and mean edge-sample luma in `--log`): HDR on → SDR content white 240 nits (SDR mode: 80). Captured edge samples of the same windows: sRGB luma 37–51 with HDR off, **77–82 with HDR on**: the 8-bit duplication of the HDR desktop maps SDR content brighter (and clips highlights, which also loses saturation), so our input is already different. The output side (DWM showing our 8-bit SDR glow at 240 nits with the piecewise sRGB curve) likely adds to it
+- Next steps, in order: (a) capture side: duplicate as FP16 (`DuplicateOutput1` with `R16G16B16A16_FLOAT`, scRGB) when HDR is on and normalize by SDR white / 80, so edge colours match SDR mode; compare the logged sample luma; (b) output side: FP16 scRGB swap chain in HDR mode writing `pow(srgb, 2.2) × SDRwhite / 80` (SDR-monitor look), compare screenshots; (c) saturation: HDR mode shows sRGB colours accurately, SDR mode on a wide-gamut panel stretches them; decide with the user whether to match that
 
 ---
 

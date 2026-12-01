@@ -55,19 +55,31 @@ bool WindowTracker::Update(const RECT& area) {
 
     bool changed = false;
     for (WindowSlot& s : slots_) {
-        if (!s.hwnd) continue;
+        if (!s.hwnd || s.gone) continue;
         const bool alive = std::any_of(ctx.found.begin(), ctx.found.end(), [&](auto& f) { return f.first == s.hwnd; });
         if (!alive) {
-            s = {};
+            s.gone = true;  // fades out where it was
             changed = true;
         }
     }
     for (int z = 0; z < static_cast<int>(ctx.found.size()); ++z) {
         const auto& [hwnd, rect] = ctx.found[z];
         auto it = std::find_if(slots_.begin(), slots_.end(), [&](auto& s) { return s.hwnd == hwnd; });
+        if (it != slots_.end() && it->gone) {  // came back (restored) while still fading out: fade back in
+            it->gone = false;
+            changed = true;
+        }
         if (it == slots_.end()) {
             it = std::find_if(slots_.begin(), slots_.end(), [](auto& s) { return !s.hwnd; });
-            *it = {hwnd, rect, z, true, 0};  // found.size() <= slot count, so a free slot exists
+            if (it == slots_.end())  // all taken: reuse the most faded ghost (found.size() <= slot count)
+                it = std::min_element(slots_.begin(), slots_.end(), [](auto& a, auto& b) {
+                    return (a.gone ? a.presence : 2.0f) < (b.gone ? b.presence : 2.0f);
+                });
+            *it = {};
+            it->hwnd = hwnd;
+            it->rect = rect;
+            it->z = z;
+            it->fresh = true;
             changed = true;
         } else if (!EqualRect(&it->rect, &rect) || it->z != z) {
             if (!EqualRect(&it->rect, &rect)) it->movedAt = GetTickCount64();
@@ -84,7 +96,12 @@ void WindowTracker::MarkRendered() {
 }
 
 int WindowTracker::Count() const {
-    return static_cast<int>(std::count_if(slots_.begin(), slots_.end(), [](auto& s) { return s.hwnd != nullptr; }));
+    return static_cast<int>(std::count_if(slots_.begin(), slots_.end(), [](auto& s) { return s.hwnd && !s.gone; }));
+}
+
+void WindowTracker::ReleaseFaded() {
+    for (WindowSlot& s : slots_)
+        if (s.hwnd && s.gone && s.presence <= 0) s = {};
 }
 
 void WindowTracker::SetExclude(const std::vector<std::wstring>& processNames) {
@@ -124,7 +141,7 @@ bool WindowTracker::DesktopVisible(const RECT& area) const {
         DeleteObject(cut);
     };
     for (const WindowSlot& s : slots_)
-        if (s.hwnd) subtract(s.rect);
+        if (s.hwnd && !s.gone) subtract(s.rect);
     RECT r;
     HWND bar = FindWindowW(L"Shell_TrayWnd", nullptr);
     if (bar && IsWindowVisible(bar) && GetWindowRect(bar, &r)) subtract(r);

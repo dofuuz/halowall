@@ -24,6 +24,16 @@ public:
     ID3D11DeviceContext* Context() const { return context_.Get(); }
     const RECT& OutputRect() const { return rect_; }
 
+    // Display state, for the log: HDR (advanced color) on, its peak luminance, and the brightness Windows gives
+    // SDR content in HDR mode ("SDR content brightness"), in nits; 0 where unknown.
+    struct DisplayInfo {
+        bool hdr = false;
+        float maxNits = 0;
+        float sdrWhiteNits = 0;
+        unsigned bitsPerColor = 0;
+    };
+    DisplayInfo QueryDisplayInfo() const;
+
 private:
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
@@ -31,6 +41,7 @@ private:
     Microsoft::WRL::ComPtr<IDXGIOutputDuplication> dup_;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
     RECT rect_{};
+    wchar_t deviceName_[32]{};  // GDI name of the output, e.g. \\.\DISPLAY1
     bool holding_ = false;
     std::vector<BYTE> meta_;
 };

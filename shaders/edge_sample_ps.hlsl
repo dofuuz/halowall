@@ -3,6 +3,7 @@
 // Samples the window edges of a captured frame: pixel (k, slot) = color just inside window `slot` at
 // perimeter position k (linear light).
 Texture2D<float4> frame : register(t0);  // captured frame, full resolution, B8G8R8A8_UNORM (sRGB-encoded)
+Texture2D<float4> glow : register(t1);   // our last rendered glow (1/4 res, linear): what the desktop shows
 
 static const int kTaps = 256;  // per edge sample, each averaging 2x2 pixels
 
@@ -52,6 +53,7 @@ float4 main(VsOut i) : SV_Target {
     const int2 lo = max(keepOut, 0), hi = max(size - 2 - keepOut, lo);
     const int2 last = int2(screenSize) - 1;
     float3 c = 0;
+    float judged = 0, ours = 0;  // see-through test: pixels that are exactly what we output there
     [loop] for (int k = 0; k < kTaps; ++k) {
         float u = ((k + 0.5) / kTaps - 0.5) * info.w;
         float v = info.z * (1 + frac(k * 0.6180340));
@@ -61,6 +63,21 @@ float4 main(VsOut i) : SV_Target {
         c += SrgbToLinear(frame.Load(int3(clamp(q + int2(1, 0), 0, last), 0)).rgb);
         c += SrgbToLinear(frame.Load(int3(clamp(q + int2(0, 1), 0, last), 0)).rgb);
         c += SrgbToLinear(frame.Load(int3(clamp(q + int2(1, 1), 0, last), 0)).rgb);
+
+        // Our output is dithered with a fixed per-pixel pattern, so the exact bytes we put on screen are known.
+        // A see-through window shows them unchanged; real content, even a flat color, almost never matches
+        // pixel after pixel. (Comparing colors alone fails: the glow under a flat window has its color.)
+        int2 pq = clamp(q, 0, last);
+        float3 captured = frame.Load(int3(pq, 0)).rgb * 255;
+        float3 expected = round(saturate(CompositeValue(glow, pq + 0.5)) * 255);
+        if (max(max(captured.r, captured.g), max(captured.b, max(expected.r, max(expected.g, expected.b)))) > 6) {
+            judged += 1;  // near black, everything matches: not judged
+            float3 d = abs(captured - expected);
+            ours += max(d.r, max(d.g, d.b)) <= 1.5 ? 1 : 0;
+        }
     }
-    return float4(c / (4 * kTaps), 1);
+    // alpha: share of judged pixels that are not ours: 0 = the window shows our glow (see-through, e.g. Window
+    // Peek), ~1 = its own content, -1 = too dark to tell.
+    float seeThrough = judged < kTaps / 8 ? -1 : 1 - ours / judged;
+    return float4(c / (4 * kTaps), seeThrough);
 }

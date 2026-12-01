@@ -253,18 +253,73 @@ void Renderer::UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& s
     TimerBegin(upload_);
     if (ID3D11ShaderResourceView* srv = FrameView(frame)) {
         SetParams(slots, s);
+        ID3D11ShaderResourceView* glow = glowSrv_.Get();  // t1: for the see-through test
+        ctx_->PSSetShaderResources(1, 1, &glow);
         Pass(samplesRtv_.Get(), kAtlasW, kAtlasH, edgePs_.Get(), srv, nullptr);
-        ID3D11ShaderResourceView* none = nullptr;  // don't keep the captured frame bound
-        ctx_->PSSetShaderResources(0, 1, &none);
+        ID3D11ShaderResourceView* none[2] = {};  // don't keep the captured frame or the glow bound
+        ctx_->PSSetShaderResources(0, 2, none);
         // While a window is dragged, the rect we query after a frame arrives is often a few pixels ahead of
         // where DWM drew it in that frame, so its samples land on the wrong pixels (measured: up to ~100 sRGB
         // levels between frames). Such samples are not used until the window has stood still for settleMs.
         const ULONGLONG now = GetTickCount64();
         for (int i = 0; i < AMBI_MAX_WINDOWS; ++i)
             samplesSettled_[i] = !slots[i].movedAt || now - slots[i].movedAt >= s.settleMs;
+        QueueSeeThroughReadback(slots);
     }
     TimerEnd(upload_);
     if (profiling_) DiagnoseSamples(slots);
+}
+
+void Renderer::QueueSeeThroughReadback(const WindowTracker::Slots& slots) {
+    for (SeeThroughReadback& rb : readbacks_) {
+        if (rb.pending) continue;
+        if (!rb.staging) {
+            D3D11_TEXTURE2D_DESC td;
+            samplesTex_->GetDesc(&td);
+            td.BindFlags = 0;
+            td.Usage = D3D11_USAGE_STAGING;
+            td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(dev_->CreateTexture2D(&td, nullptr, &rb.staging))) return;
+        }
+        ctx_->CopyResource(rb.staging.Get(), samplesTex_.Get());
+        for (int i = 0; i < AMBI_MAX_WINDOWS; ++i) rb.hwnds[i] = slots[i].hwnd;
+        rb.order = ++readbackCounter_;
+        rb.pending = true;
+        return;
+    }
+    // All copies still in flight: skip this one (the next upload tries again).
+}
+
+std::optional<SeeThroughScores> Renderer::PollSeeThrough() {
+    std::optional<SeeThroughScores> latest;
+    unsigned long long latestOrder = 0;
+    for (SeeThroughReadback& rb : readbacks_) {
+        if (!rb.pending) continue;
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (ctx_->Map(rb.staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m) != S_OK) continue;
+        SeeThroughScores scores;
+        for (UINT y = 0; y < kAtlasH; ++y) {
+            const auto* row = reinterpret_cast<const uint16_t*>(static_cast<const BYTE*>(m.pData) + y * m.RowPitch);
+            float sum = 0;
+            unsigned known = 0;
+            for (UINT x = 0; x < kAtlasW; ++x) {
+                const float a = DirectX::PackedVector::XMConvertHalfToFloat(row[x * 4 + 3]);
+                if (a >= 0) {
+                    sum += a;
+                    ++known;
+                }
+            }
+            scores.hwnds[y] = rb.hwnds[y];
+            scores.score[y] = known >= kAtlasW / 4 ? sum / known : -1;  // -1: too dark to tell
+        }
+        ctx_->Unmap(rb.staging.Get(), 0);
+        rb.pending = false;
+        if (rb.order > latestOrder) {
+            latestOrder = rb.order;
+            latest = scores;
+        }
+    }
+    return latest;
 }
 
 void Renderer::DiagnoseSamples(const WindowTracker::Slots& slots) {
@@ -281,6 +336,24 @@ void Renderer::DiagnoseSamples(const WindowTracker::Slots& slots) {
     if (FAILED(ctx_->Map(diagStaging_.Get(), 0, D3D11_MAP_READ, 0, &m))) return;  // stalls; debug only
     std::vector<float> cur(kAtlasW * kAtlasH);
     for (UINT y = 0; y < kAtlasH; ++y) {
+        // See-through score per window (alpha channel), averaged over the samples that could tell.
+        const auto* srow = reinterpret_cast<const uint16_t*>(static_cast<const BYTE*>(m.pData) + y * m.RowPitch);
+        float sum = 0;
+        unsigned known = 0;
+        for (UINT x = 0; x < kAtlasW; ++x) {
+            const float a = DirectX::PackedVector::XMConvertHalfToFloat(srow[x * 4 + 3]);
+            if (a >= 0) {
+                sum += a;
+                ++known;
+            }
+        }
+        if (slots[y].hwnd) {
+            SeeThroughStat& st = diag_.seeThrough[y];
+            st.hwnd = slots[y].hwnd;
+            st.minScore = std::min(st.minScore, known ? sum / known : 9.0f);
+            st.maxScore = std::max(st.maxScore, known ? sum / known : -1.0f);
+            st.minKnown = std::min(st.minKnown, known);
+        }
         const auto* row = reinterpret_cast<const uint16_t*>(static_cast<const BYTE*>(m.pData) + y * m.RowPitch);
         for (UINT x = 0; x < kAtlasW; ++x) {
             float l = 0;
@@ -291,6 +364,11 @@ void Renderer::DiagnoseSamples(const WindowTracker::Slots& slots) {
         }
     }
     ctx_->Unmap(diagStaging_.Get(), 0);
+    for (UINT i = 0; i < AMBI_MAX_WINDOWS; ++i) {
+        if (!slots[i].hwnd || slots[i].gone) continue;
+        for (UINT x = 0; x < kAtlasW; ++x) diag_.sampleLumaSum += cur[i * kAtlasW + x];
+        diag_.sampleCount += kAtlasW;
+    }
     if (!diagPrev_.empty()) {
         for (UINT i = 0; i < AMBI_MAX_WINDOWS; ++i) {
             const WindowSlot& s = slots[i];
@@ -361,8 +439,11 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         const float rect[4] = {l, t, r, b};
         // Fresh windows take their samples as they are; unsettled samples are skipped (the colors freeze
         // during a drag, when the content doesn't change anyway).
-        const float alpha = slot.fresh ? 1.0f : samplesSettled_[i] ? s.emaAlpha : 0.0f;
-        const float info[4] = {alpha, 0, s.inset, boxLength};
+        // Frozen: ghosts and see-through windows (their samples show something else now) and windows that
+        // haven't settled after a move.
+        const bool frozen = slot.gone || slot.seeThrough || !samplesSettled_[i];
+        const float alpha = slot.fresh ? 1.0f : frozen ? 0.0f : s.emaAlpha;
+        const float info[4] = {alpha, slot.presence, s.inset, boxLength};
         memcpy(p.rects[i], rect, sizeof rect);
         memcpy(p.slotInfo[i], info, sizeof info);
     }

@@ -34,7 +34,9 @@ float4 main(VsOut i) : SV_Target {
         float4 r = rects[slot];
         float2 olo = max(lo, r.xy), ohi = min(hi, r.zw);
         float2 overlap = max(ohi - olo, 0);
-        float coverage = overlap.x * overlap.y / (AMBI_EMIT_SCALE * AMBI_EMIT_SCALE);
+        // Presence fades a window's light in and out (shown/hidden, see-through); a fading window also lets the
+        // windows below it shine through.
+        float coverage = overlap.x * overlap.y / (AMBI_EMIT_SCALE * AMBI_EMIT_SCALE) * slotInfo[slot].y;
         if (coverage <= 0) continue;
 
         // Average the window's color over the covered part of the texel (2x2 points that move with the window
