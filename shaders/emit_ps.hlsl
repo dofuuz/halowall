@@ -24,7 +24,6 @@ float4 main(VsOut i) : SV_Target {
     // This texel's footprint in output px.
     float2 lo = (floor(i.pos.xy) - AMBI_EMIT_PAD) * AMBI_EMIT_SCALE;
     float2 hi = lo + AMBI_EMIT_SCALE;
-    float2 center = (lo + hi) * 0.5;
 
     // Front to back: each window lights the part of the texel not yet taken by windows above it
     // (exact for edges, approximate where several edges cross one texel; the blur hides that).
@@ -33,12 +32,21 @@ float4 main(VsOut i) : SV_Target {
     [loop] for (uint k = 0; k < windowCount; ++k) {
         uint slot = zOrder[k >> 2][k & 3];
         float4 r = rects[slot];
-        float2 overlap = max(min(hi, r.zw) - max(lo, r.xy), 0);
+        float2 olo = max(lo, r.xy), ohi = min(hi, r.zw);
+        float2 overlap = max(ohi - olo, 0);
         float coverage = overlap.x * overlap.y / (AMBI_EMIT_SCALE * AMBI_EMIT_SCALE);
         if (coverage <= 0) continue;
 
-        float t = PerimeterParam(r, center);
-        float3 e = atlas.SampleLevel(linearWrapU, float2(t, (slot + 0.5) / AMBI_MAX_WINDOWS), 0).rgb;
+        // Average the window's color over the covered part of the texel (2x2 points that move with the window
+        // edge), not at the texel center: where neighbouring edges differ in color, a single point on the fixed
+        // grid made the glow pulse as the window moved.
+        float v = (slot + 0.5) / AMBI_MAX_WINDOWS;
+        float3 e = 0;
+        [unroll] for (int k = 0; k < 4; ++k) {
+            float2 q = olo + overlap * float2((k & 1) ? 0.75 : 0.25, (k & 2) ? 0.75 : 0.25);
+            e += atlas.SampleLevel(linearWrapU, float2(PerimeterParam(r, q), v), 0).rgb;
+        }
+        e *= 0.25;
         e = max(lerp(dot(e, kLuma).xxx, e, saturation), 0);
         c += e * coverage * (1 - covered);
         covered += coverage * (1 - covered);

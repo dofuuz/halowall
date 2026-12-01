@@ -253,7 +253,7 @@ ambi-lightin/
 | **M2 Quality** ✅ | Temporal EMA, dithering, rounded corners, pause conditions, Explorer restart / resolution change recovery, config.ini hot reload | Meets the §2 non-functional targets after 1 hour of normal use — **done 2026-11-29**: GPU upload 0.03 / render 0.09 ms (avg), working set 46–55 MB, private memory 63–71 MB (from 103 MB). Manually verified: pause on maximize, Explorer restart, resolution change (3840×2160 → 3440×1440 rebuild), lock, tray presets / settings file |
 | **M2.5 Glow look** ✅ | The 3 visual issues in §8.1 | Natural light spread, no dark gaps, bright windows don't blow out — **done 2026-12-01** (bloom, §5.4.1): in captures, light spreads smoothly in every direction with a monotonic falloff and no gap at window edges; GPU render 0.13–0.5 ms avg, working set 48–49 MB, private 78 MB (+8 MB). Visual sign-off by the user |
 | **M3 Expansion** ✅ | Multi-monitor (one duplication per output, mixed DPI), start with Windows. (Process exclusion was done in M2; HDR deferred to the backlog, §5.3) | Works with 2 monitors at different DPI — **done 2026-12-01** (§5.4.2): 3840×2160 @100% + 1920×1080 @100%→150%; both monitors glow, the idle monitor renders 0 fps, the scaling change was picked up within 3 s and rebuilt the monitors (dpi scale 1.50), windows dragged across monitors look right (user check). Start with Windows writes the HKCU `Run` value (user check) |
-| **M3.5 Drag flicker** | §8.2: window-aligned edge sampling (A), motion-aware smoothing (B), exact integration only if needed (C) | Dragging a window with text/UI content shows no visible brightness pulsing; `tools/flicker_step.ps1` on a large real-content window: range ≤ 0.5 (sRGB 0–255, from 1.5), solid windows unchanged; GPU and memory within §2 |
+| **M3.5 Drag flicker** 🔶 | §8.2: window-aligned edge sampling (A), motion-aware smoothing (B), exact integration only if needed (C) — **A done 2026-12-01** (real content 1.5 → 0.15; slight flicker left without smoothing), B next | Dragging a window with text/UI content shows no visible brightness pulsing; `tools/flicker_step.ps1` on a large real-content window: range ≤ 0.5 (sRGB 0–255, from 1.5), solid windows unchanged; GPU and memory within §2 |
 | **M4 Distribution** | Release build, portable zip, (optional) installer | Runs on a clean PC |
 
 ### 8.1 M2.5 Backlog: glow look (user feedback after M2, 2026-11-29)
@@ -286,7 +286,7 @@ ambi-lightin/
 | Vertical stripes, 300×150 / 900×200 | 1.7–2.3 / 2.7–3.1 |
 | Real screen content (text, UI), 1500×700 | right edge 1.5 (38.5 ↔ 40.0 ≈ ±4.5 % of the light), **periodic with ≈ 32 px** = the texel size of the mip level being sampled (lod ≈ 5.1) |
 
-**Cause**: the edge sample *positions* already follow the window (perimeter positions relative to its rect), but each sample is a single bilinear tap into a mip of the 1/4-res desktop copy (§5.4 step 2, lod 3–6 = 8–64 px texels). Those texels sit on a **fixed screen grid**: as the window moves, the content inside each texel's box changes, so the sampled average swings with a period of one texel. Solid content averages the same in any box, hence no flicker. A drag at ~600 px/s across a 32 px period turns this into ~19 Hz pulsing, visible on the dark background; `smoothing_ms=0` removes the damping the EMA would give (at τ = 150 ms the pulsing would be attenuated ~15×, at the cost of color lag).
+**Cause** (a second one, the sRGB-space downsample, was found during step A — see the result below): the edge sample *positions* already follow the window (perimeter positions relative to its rect), but each sample is a single bilinear tap into a mip of the 1/4-res desktop copy (§5.4 step 2, lod 3–6 = 8–64 px texels). Those texels sit on a **fixed screen grid**: as the window moves, the content inside each texel's box changes, so the sampled average swings with a period of one texel. Solid content averages the same in any box, hence no flicker. A drag at ~600 px/s across a 32 px period turns this into ~19 Hz pulsing, visible on the dark background; `smoothing_ms=0` removes the damping the EMA would give (at τ = 150 ms the pulsing would be attenuated ~15×, at the cost of color lag).
 
 **Plan** (in order; stop when the "done when" of M3.5 is met)
 
@@ -296,8 +296,26 @@ ambi-lightin/
 | **B. Motion-aware smoothing** | Smooth a slot's edge colors only while its window moves (rect changed since the last render, content assumed the same), e.g. τ = 100 ms; static windows keep `smoothing_ms` (0 = immediate response to content changes, as the user prefers) | removes most remaining pulsing during drags without adding lag to video/content changes | **Low**: one flag in `slotInfo`, chosen per slot in `SetParams` from the tracker's previous rect |
 | **C. Exact window-aligned integration** (only if A+B fall short) | Compute the edge colors from the **full-res frame** while it is held during `UploadFrame`: a compute pass sums pixels in window-aligned bands per edge sample (or a summed-area table). Windows move in whole pixels together with their content, so the result is exactly shift-invariant | flicker from sampling gone completely | **Medium–high**: new compute pass and buffers, edge sampling moves from Render to Upload (probe/baseline logic in §4 must follow), SAT precision issues at 4K (needs tiling or integer sums), more GPU time per uploaded frame |
 
-- Not needed (measured): changes to the bloom pyramid, the 1/4-res downsample, or sampling leak/rect-lag handling
+- Not needed (measured): changes to the bloom pyramid or sampling leak/rect-lag handling
 - Verification: `tools/flicker_step.ps1 -Pattern image` (large window with real content) and `-Pattern solid` before/after, plus the user's drag check with a text-heavy window
+
+**Step A result (2026-12-01)**. Metric: glow luma range after removing the slow drift (quadratic fit; the probe points also cross other windows' static glow while moving), sRGB levels
+
+| Test window | Before | After A |
+|---|---|---|
+| Real content 1500×700 (right edge 16/40/100 px) | 1.49 / 1.42 / 1.22 | **0.14 / 0.18 / 0.49** |
+| Real content 300×150 | – | 0.12–0.17 |
+| Solid 300×150 (noise floor) | 0.12–0.28 | 0.09–0.43 |
+| Stripes 900×200 / 300×150 (saturated 20 px bars, worst case) | 2.2–2.5 / 1.5–1.7 | 1.2–1.4 / 0.9–1.8 |
+
+What changed, and what each step showed:
+1. **Window-aligned box sampling** (`edge_sample_ps`): 64 taps in a box of max(2 × sample spacing, inset) along the edge × the band inset … 2·inset, kept ≥ 1 texel inside the window, reading the 1/4-res copy at mip `log2(inset/32)` (in practice level 0, 4 px texels). Fixed real content (1.49 → 0.15). The first version chose the tap mip from the longer box side, which left small windows with box/texel ≈ 1.5 along the edge
+2. Fibonacci-lattice tap layout instead of an 8×8 grid: no measurable difference, kept (same cost, robust against regular patterns)
+3. Supersampling the emission color (2×2 points per texel over the covered part, `emit_ps`): no measurable difference, kept (cheap; removes the fixed-grid point lookup there)
+4. **Second cause found on stripes (exact 4 px period)**: the 1/4-res downsample averaged 2×2 pixels *in sRGB* through bilinear taps before linearizing, so the total light depended on how content edges fell on the fixed 4 px grid. Now 16 `Load`s, each linearized before averaging (`downsample_ps`): stripes 1.5–2.4 → 0.9–1.8
+- Remaining on stripes: a smaller 4 px-periodic term from reading 4 px texels at sub-texel positions; only step C (full-res, window-aligned) removes it entirely. Real content is at the noise floor, so C stays on hold unless the user still sees flicker
+- Cost: GPU upload 0.021 → 0.036 ms, render 0.09 → 0.10 ms (avg, 4K + 1080p)
+- User check after A: slight flicker remains with `smoothing_ms=0`; it disappears with `smoothing_ms=20` → residual is small frame-to-frame jitter. Decision: do B (smooth only moving windows), keep C on hold
 
 ---
 

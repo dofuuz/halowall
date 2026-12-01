@@ -12,7 +12,8 @@ cbuffer Params : register(b0) {
     float4 levelWeights[AMBI_MAX_LEVELS / 4];  // glow = sum of blurred levels times these
     uint4  zOrder[AMBI_MAX_WINDOWS / 4];       // slot indices, topmost window first
     float4 rects[AMBI_MAX_WINDOWS];     // l, t, r, b in output px; r <= l means empty slot
-    float4 slotInfo[AMBI_MAX_WINDOWS];  // x: fresh (1 = no smoothing), y: mip lod of the desktop copy, z: inset px
+    float4 slotInfo[AMBI_MAX_WINDOWS];  // x: fresh (1 = no smoothing), y: tap mip lod of the desktop copy,
+                                        // z: inset px, w: sampling box length along the edge px
 };
 
 SamplerState linearClamp : register(s0);

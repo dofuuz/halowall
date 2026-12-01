@@ -297,12 +297,15 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         const float t = static_cast<float>(slot.rect.top - origin_.y);
         const float r = static_cast<float>(slot.rect.right - origin_.x);
         const float b = static_cast<float>(slot.rect.bottom - origin_.y);
-        // Blur each sample over roughly the gap between samples so nothing between them is missed,
-        // and sample deep enough that the blurred footprint never reaches outside the window.
+        // Each edge sample averages a window-aligned box: along the edge twice the gap between samples (so
+        // neighbours overlap and nothing in between is missed) but at least `inset`, by the band inset .. 2 * inset
+        // into the window. Its 8x8 taps read a mip whose texels are ~1/8 of the box's shorter side (but not finer
+        // than the 1/4-res copy), so the fixed screen grid of those texels is small against the box either way.
         const float spacing = 2 * ((r - l) + (b - t)) / AMBI_EDGE_SAMPLES;
-        const float lod = std::clamp(std::log2(spacing), 3.0f, 6.0f);  // in full-resolution terms
+        const float boxLength = std::max(2 * spacing, s.inset);
+        const float tapLod = std::max(std::log2(s.inset / 32), kDownscaleLog2);  // full-res terms; inset <= boxLength
         const float rect[4] = {l, t, r, b};
-        const float info[4] = {slot.fresh ? 1.0f : 0.0f, lod - kDownscaleLog2, std::max(s.inset, std::exp2(lod)), 0};
+        const float info[4] = {slot.fresh ? 1.0f : 0.0f, tapLod - kDownscaleLog2, s.inset, boxLength};
         memcpy(p.rects[i], rect, sizeof rect);
         memcpy(p.slotInfo[i], info, sizeof info);
     }
