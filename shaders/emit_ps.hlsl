@@ -1,0 +1,48 @@
+#include "common.hlsli"
+
+// Emission buffer (1 texel = AMBI_EMIT_SCALE output px, AMBI_EMIT_PAD texels of margin around the screen):
+// every window is a light source filled with its edge colors; the blur passes spread the light outward.
+// The interior is filled too, so the glow never dips at the window edge.
+Texture2D<float4> atlas : register(t0);
+
+// Perimeter position of the edge point nearest to p (inside or outside the rect);
+// matches PerimeterPoint in edge_sample_ps.
+float PerimeterParam(float4 r, float2 p) {
+    float w = r.z - r.x, h = r.w - r.y;
+    float2 hs = float2(w, h) * 0.5;
+    float2 rel = p - (r.xy + hs);
+    float2 b = clamp(p, r.xy, r.zw);
+    float s;
+    if (abs(rel.y) - hs.y > abs(rel.x) - hs.x)
+        s = rel.y < 0 ? b.x - r.x : w + h + (r.z - b.x);   // top / bottom
+    else
+        s = rel.x > 0 ? w + (b.y - r.y) : 2 * w + h + (r.w - b.y);  // right / left
+    return s / (2 * (w + h));
+}
+
+float4 main(VsOut i) : SV_Target {
+    // This texel's footprint in output px.
+    float2 lo = (floor(i.pos.xy) - AMBI_EMIT_PAD) * AMBI_EMIT_SCALE;
+    float2 hi = lo + AMBI_EMIT_SCALE;
+    float2 center = (lo + hi) * 0.5;
+
+    // Front to back: each window lights the part of the texel not yet taken by windows above it
+    // (exact for edges, approximate where several edges cross one texel; the blur hides that).
+    float3 c = 0;
+    float covered = 0;
+    [loop] for (uint k = 0; k < windowCount; ++k) {
+        uint slot = zOrder[k >> 2][k & 3];
+        float4 r = rects[slot];
+        float2 overlap = max(min(hi, r.zw) - max(lo, r.xy), 0);
+        float coverage = overlap.x * overlap.y / (AMBI_EMIT_SCALE * AMBI_EMIT_SCALE);
+        if (coverage <= 0) continue;
+
+        float t = PerimeterParam(r, center);
+        float3 e = atlas.SampleLevel(linearWrapU, float2(t, (slot + 0.5) / AMBI_MAX_WINDOWS), 0).rgb;
+        e = max(lerp(dot(e, kLuma).xxx, e, saturation), 0);
+        c += e * coverage * (1 - covered);
+        covered += coverage * (1 - covered);
+        if (covered > 0.999) break;
+    }
+    return float4(c, 1);
+}

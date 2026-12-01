@@ -3,12 +3,14 @@
 // Must match GpuParams in renderer.cpp.
 cbuffer Params : register(b0) {
     float2 screenSize;    // output size in px
-    float  glowRadius;    // px
     float  intensity;
     float  saturation;
-    float  cornerRadius;  // px
+    float  compression;   // light' = light / (1 + compression * luminance)
     float  emaAlpha;      // blend toward newly sampled edge colors
-    float  expFalloff;    // 1: exp(-d/R), 0: 1 / (1 + (d/R)^2)
+    uint   windowCount;   // valid entries in zOrder
+    uint   pad0;
+    float4 levelWeights[AMBI_MAX_LEVELS / 4];  // glow = sum of blurred levels times these
+    uint4  zOrder[AMBI_MAX_WINDOWS / 4];       // slot indices, topmost window first
     float4 rects[AMBI_MAX_WINDOWS];     // l, t, r, b in output px; r <= l means empty slot
     float4 slotInfo[AMBI_MAX_WINDOWS];  // x: fresh (1 = no smoothing), y: mip lod of the desktop copy, z: inset px
 };
@@ -20,6 +22,8 @@ float3 LinearToSrgb(float3 c) {
     c = saturate(c);
     return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
 }
+
+static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
 
 struct VsOut {
     float4 pos : SV_Position;

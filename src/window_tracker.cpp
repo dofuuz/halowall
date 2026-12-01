@@ -62,14 +62,16 @@ bool WindowTracker::Update(const RECT& area) {
             changed = true;
         }
     }
-    for (const auto& [hwnd, rect] : ctx.found) {
+    for (int z = 0; z < static_cast<int>(ctx.found.size()); ++z) {
+        const auto& [hwnd, rect] = ctx.found[z];
         auto it = std::find_if(slots_.begin(), slots_.end(), [&](auto& s) { return s.hwnd == hwnd; });
         if (it == slots_.end()) {
             it = std::find_if(slots_.begin(), slots_.end(), [](auto& s) { return !s.hwnd; });
-            *it = {hwnd, rect, true};  // found.size() <= slot count, so a free slot exists
+            *it = {hwnd, rect, z, true};  // found.size() <= slot count, so a free slot exists
             changed = true;
-        } else if (!EqualRect(&it->rect, &rect)) {
+        } else if (!EqualRect(&it->rect, &rect) || it->z != z) {
             it->rect = rect;
+            it->z = z;
             changed = true;
         }
     }

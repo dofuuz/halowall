@@ -181,10 +181,10 @@ void App::Teardown() {
 
 void App::ApplyConfig() {
     glow_.radius = config_.radius * dpiScale_;
-    glow_.cornerRadius = 8 * dpiScale_;
     glow_.inset = config_.inset * dpiScale_;
     glow_.intensity = config_.intensity;
     glow_.saturation = config_.saturation;
+    glow_.compression = config_.compression;
     glow_.expFalloff = config_.expFalloff;
     const double frameMs = 1000.0 / config_.fps;
     glow_.emaAlpha = config_.smoothingMs > 0 ? static_cast<float>(1.0 - std::exp(-frameMs / config_.smoothingMs)) : 1.0f;

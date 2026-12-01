@@ -91,7 +91,7 @@ Build environment
 │  │ ① Downscale  desktop → mip chain (GenerateMips)                           │        │
 │  │ ② EdgeSample (CS) per window, K perimeter samples → edge atlas [N×K]      │        │
 │  │ ③ Temporal EMA (CS) atlas_prev ↔ atlas_new, slot = per-HWND fixed index   │        │
-│  │ ④ Glow (PS, 1/4 res) per-pixel loop over all windows: distance → falloff  │        │
+│  │ ④ Bloom: emit windows (1/8 res) → mips → blur each level → weighted sum   │        │
 │  │ ⑤ Composite (PS, full res) bilinear upscale + dithering → swap chain      │ ───────┘
 │  └───────────────────────────────────────────────────────────────────────────┘
 │                                                                                       │
@@ -154,6 +154,17 @@ Build environment
    - The glow is low-frequency, so 1/4 resolution is plenty: 4K → 960×540, a 32-window loop is still well under 1 ms
 5. **Composite (PS)**: bilinear upscale to full resolution + **dithering** (blue-noise/ordered) → prevents banding in dark gradients on a black background. Choose between an R10G10B10A2 swap chain and 8-bit + dithering in M2 after visual checks
 
+> **Step 4 was replaced by bloom in M2.5** (see §5.4.1). Steps 1–3 and 5 are unchanged.
+
+### 5.4.1 Bloom glow (as implemented in M2.5)
+1. **Emit (PS, 1/8 res + 32-texel margin)**: each window is a light source filling its **whole interior** (not just a strip) with the atlas color of the nearest edge point. Windows are processed front to back (z-order from `EnumWindows`), each lighting the part of the texel the windows above it left uncovered; coverage is analytic (texel ∩ rect area), so glow position is sub-texel exact and doesn't snap to a grid. Saturation is applied here. The margin lets off-screen parts of windows still emit. Size is rounded up to a multiple of 64 texels so every level halves exactly (4K: 576×384)
+2. **Levels**: `GenerateMips` on the emission, then for each of 7 levels a separable Gaussian (σ = 2 texels, 13 taps) → level i ≈ Gaussian with σᵢ ≈ 2.1 · 8 · 2ⁱ px (17 … 1075 px)
+3. **Sum (PS, 1/4 res)**: `glow = Σ aᵢ · level_i` (cubic B-spline upsampling of each level, so magnified coarse levels show no bilinear kinks), then `× intensity` and tone compression `c / (1 + k · luminance(c))` (`compression`, default 1) — keeps the hue; bright windows and overlapping glows stop blowing out
+4. **Level weights aᵢ**: fitted on the CPU whenever `radius` or `falloff` change: non-negative least squares so that a straight window edge (half-plane emitter, response ½·erfc(d / σᵢ√2)) fades like the configured falloff `f(d/R)` over 0–6R, weighted toward the dim tail. Result: inv_square overshoots by ~0.18 only right at the edge, elsewhere within ~0.04; exp within ~0.04
+5. Consequences: light spreads in every direction (no seams from the SDF medial axis), neighbouring windows' light blends, the glow is continuous across the window edge (no dark band), and **small windows glow physically weaker and shorter** (little emitting area; agreed as desired)
+- Rounded corners are no longer modelled (8 px ≪ the smallest blur σ)
+- Cost at 4K: render 0.13–0.5 ms GPU (avg per 2 s window), +~7 MB GPU textures (emission, horizontal temp and blurred levels, FP16 with mips)
+
 ### 5.5 Pause and save conditions (as implemented in M2)
 - Window rects + taskbars cover ≥ 99.5% of the desktop (maximized/full-screen apps, games) → **release the Desktop Duplication itself** (removes the DWM duplication overhead too); re-check the window layout at 4 Hz and resume once the desktop is visible
 - Session locked (`WTSRegisterSessionNotification`), display off (`GUID_CONSOLE_DISPLAY_STATE`), user turned it off → release capture
@@ -164,7 +175,7 @@ Build environment
 
 ### 5.5.2 Resource savings (as implemented in M2)
 - Downscale the captured frame to 1/4 resolution in linear light right away (4×4 box filter), then build mips on that → the 44 MB full-res 4K copy and its mips are gone
-- Glow spreads diffusely: the farther a pixel is from the edge, the wider the span of edge colors it averages (5 taps, spread ∝ distance) → no rays from the nearest edge point
+- Glow spreads diffusely: the farther a pixel is from the edge, the wider the span of edge colors it averages (5 taps, spread ∝ distance) → no rays from the nearest edge point (superseded by bloom in M2.5)
 
 ### 5.6 Known side effects
 - **Feedback loop**: in translucent (acrylic) windows the wallpaper shows through, so our glow can get sampled back. Mitigate with gain < 1 and EMA; add an exclusion list by process name if needed
@@ -183,6 +194,7 @@ Build environment
 | `falloff` | `inv_square` | `inv_square` / `exp` |
 | `inset` | 24 | Sampling depth inside the edge (px) |
 | `saturation` | 1.2 | Color saturation boost |
+| `compression` | 1.0 | Tone compression of bright light, `L / (1 + k·L)` (0 = linear). Added in M2.5 |
 | `smoothing_ms` | 150 | Color-change smoothing time constant |
 | `exclude` | (empty) | Process names to exclude (comma-separated) |
 
@@ -228,7 +240,7 @@ ambi-lightin/
 | **M0 Spikes** ✅ | ① Attach to WorkerW/Progman on build 26300 and draw a solid color behind the icons ② Receive frames with Desktop Duplication | Both verified on the real machine (**the biggest technical risk**, so resolve it first) — **passed 2026-11-29** |
 | **M1 MVP** ✅ | Window tracking + capture + ①②④⑤ glow, primary monitor, tray (on/off/exit) | A screen that looks like `example.jpg` — **done 2026-11-29**: glow verified in captures, tray verified manually, `renders=0` on a static screen. EMA ③, dithering and rounded corners pulled forward from M2 |
 | **M2 Quality** ✅ | Temporal EMA, dithering, rounded corners, pause conditions, Explorer restart / resolution change recovery, config.ini hot reload | Meets the §2 non-functional targets after 1 hour of normal use — **done 2026-11-29**: GPU upload 0.03 / render 0.09 ms (avg), working set 46–55 MB, private memory 63–71 MB (from 103 MB). Manually verified: pause on maximize, Explorer restart, resolution change (3840×2160 → 3440×1440 rebuild), lock, tray presets / settings file |
-| **M2.5 Glow look** | The 3 visual issues in §8.1 | Natural light spread, no dark gaps, bright windows don't blow out |
+| **M2.5 Glow look** 🔶 | The 3 visual issues in §8.1 | Natural light spread, no dark gaps, bright windows don't blow out — **implemented 2026-12-01** (bloom, §5.4.1): in captures, light spreads smoothly in every direction with a monotonic falloff and no gap at window edges; GPU render 0.13–0.5 ms avg, working set 48–49 MB, private 78 MB (+8 MB). **Awaiting the user's visual sign-off** |
 | **M3 Expansion** | Multi-monitor (one duplication per output, mixed DPI), HDR, process exclusion, start with Windows | Works with 2 monitors at different DPI |
 | **M4 Distribution** | Release build, portable zip, (optional) installer | Runs on a clean PC |
 
@@ -244,6 +256,11 @@ ambi-lightin/
 3. **Compress brightness differences (white windows are too bright)**
    - Cause: edge colors are used linearly, so a white background (1.0) emits at full strength
    - Direction: tone-compress the light amount (e.g. map luminance with `L' = L / (1 + k·L)` or a soft-knee curve while keeping the color ratios), plus a config key (e.g. `compression`)
+
+**Resolution (2026-12-01, user decisions: replace the old glow entirely, `compression` default k = 1, small windows may glow weaker)**
+1. → Bloom (§5.4.1). Instead of edge strips, the whole window interior emits, which makes the outside profile independent of a strip width
+2. → The interior is part of the emitter, so the glow is continuous across the edge; analytic coverage keeps it off the 4/8 px grid
+3. → `compression` (default 1.0) on the summed light, which also covers overlapping glows (the old screen blend is gone)
 
 ---
 

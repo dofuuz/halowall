@@ -9,7 +9,7 @@ struct GlowSettings {
     float radius = 140;        // falloff distance, px
     float intensity = 1.0f;
     float saturation = 1.2f;
-    float cornerRadius = 8;    // px
+    float compression = 1.0f;  // tone compression of the light (0 = linear)
     float inset = 24;          // how far inside the window edge colors are sampled, px
     float emaAlpha = 1.0f;     // per-render blend factor toward newly sampled edge colors
     bool expFalloff = false;
@@ -20,7 +20,8 @@ struct GpuTimeStats {
     unsigned count = 0;
 };
 
-// capture -> 1/4-res linear copy + mips -> edge atlas -> glow (1/4 res) -> composite to the wallpaper swap chain.
+// capture -> 1/4-res linear copy + mips -> edge atlas -> emission (1/8 res) -> blurred mip levels
+// -> glow = weighted sum of levels (1/4 res) -> composite to the wallpaper swap chain.
 class Renderer {
 public:
     bool Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND target, const RECT& outputRect);
@@ -62,6 +63,7 @@ private:
 
     ID3D11ShaderResourceView* FrameView(ID3D11Texture2D* frame);
     void SetParams(const WindowTracker::Slots& slots, const GlowSettings& settings);
+    void SetBlur(int dx, int dy, UINT level);
     void BindCommon();
     void Pass(ID3D11RenderTargetView* rtv, UINT w, UINT h, ID3D11PixelShader* ps, ID3D11ShaderResourceView* srv,
               ID3D11BlendState* blend);
@@ -89,6 +91,15 @@ private:
     ComPtr<ID3D11Texture2D> diffTex_;        // dummy target of the diff pass
     ComPtr<ID3D11RenderTargetView> diffRtv_;
     ComPtr<ID3D11ShaderResourceView> diffSrv_;
+    ComPtr<ID3D11Texture2D> emitTex_;        // window light sources (padded) + mips
+    ComPtr<ID3D11RenderTargetView> emitRtv_;
+    ComPtr<ID3D11ShaderResourceView> emitSrv_;
+    ComPtr<ID3D11Texture2D> tempTex_;        // horizontally blurred levels
+    ComPtr<ID3D11RenderTargetView> tempRtvs_[AMBI_BLUR_LEVELS];
+    ComPtr<ID3D11ShaderResourceView> tempSrv_;
+    ComPtr<ID3D11Texture2D> blurTex_;        // fully blurred levels
+    ComPtr<ID3D11RenderTargetView> blurRtvs_[AMBI_BLUR_LEVELS];
+    ComPtr<ID3D11ShaderResourceView> blurSrv_;
     ComPtr<ID3D11Texture2D> glowTex_;
     ComPtr<ID3D11RenderTargetView> glowRtv_;
     ComPtr<ID3D11ShaderResourceView> glowSrv_;
@@ -96,6 +107,7 @@ private:
     bool probePending_ = false;
 
     ComPtr<ID3D11Buffer> params_;
+    ComPtr<ID3D11Buffer> blurParams_;
     ComPtr<ID3D11SamplerState> linearClamp_;
     ComPtr<ID3D11SamplerState> linearWrapU_;
     ComPtr<ID3D11BlendState> emaBlend_;
@@ -103,6 +115,8 @@ private:
     ComPtr<ID3D11PixelShader> downsamplePs_;
     ComPtr<ID3D11PixelShader> edgePs_;
     ComPtr<ID3D11PixelShader> diffPs_;
+    ComPtr<ID3D11PixelShader> emitPs_;
+    ComPtr<ID3D11PixelShader> blurPs_;
     ComPtr<ID3D11PixelShader> glowPs_;
     ComPtr<ID3D11PixelShader> compositePs_;
 
@@ -112,4 +126,10 @@ private:
     POINT origin_{};
     UINT width_ = 0, height_ = 0;
     UINT smallWidth_ = 0, smallHeight_ = 0;  // 1/4 res: desktop copy and glow
+    UINT emitWidth_ = 0, emitHeight_ = 0;    // 1/8 res plus margins, multiple of 2^(levels-1)
+
+    // Level weights fitted to the configured falloff; refitted when radius or falloff change.
+    float fitRadius_ = -1;
+    bool fitExp_ = false;
+    float levelWeights_[AMBI_MAX_LEVELS]{};
 };

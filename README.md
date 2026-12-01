@@ -11,7 +11,7 @@ A Windows desktop wallpaper that makes the area around each window glow in that 
 | M0 Spikes (wallpaper layer attach, Desktop Duplication) | ✅ passed — [spikes/m0/README.md](spikes/m0/README.md) |
 | M1 MVP (window tracking + glow, primary monitor, tray) | ✅ done |
 | M2 Quality (pause conditions, recovery, settings, resource targets) | ✅ done |
-| M2.5 Glow look (light spread, edge gaps, brightness compression) | planned — [PLAN §8.1](plan/PLAN.md) |
+| M2.5 Glow look (light spread, edge gaps, brightness compression) | 🔶 implemented (bloom), awaiting visual sign-off — [PLAN §5.4.1, §8.1](plan/PLAN.md) |
 
 Settings: `%APPDATA%\Ambi-Lightin\config.ini` (tray → Open settings file; saved changes apply immediately)
 

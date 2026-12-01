@@ -9,6 +9,7 @@
 struct WindowSlot {
     HWND hwnd = nullptr;  // nullptr = empty slot
     RECT rect{};          // visible bounds (DWM extended frame), screen px
+    int z = 0;            // stacking position among tracked windows, 0 = topmost
     bool fresh = false;   // newly assigned: edge colors must not be blended with the slot's old contents
 };
 
@@ -17,7 +18,7 @@ class WindowTracker {
 public:
     using Slots = std::array<WindowSlot, AMBI_MAX_WINDOWS>;
 
-    // Re-enumerates windows touching `area`. Returns true if any window appeared, vanished or moved.
+    // Re-enumerates windows touching `area`. Returns true if any window appeared, vanished, moved or restacked.
     bool Update(const RECT& area);
     void ClearFresh();
     const Slots& Get() const { return slots_; }

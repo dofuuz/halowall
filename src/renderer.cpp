@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 
+#include "blur_ps.h"
 #include "composite_ps.h"
 #include "diff_ps.h"
 #include "downsample_ps.h"
 #include "edge_sample_ps.h"
+#include "emit_ps.h"
 #include "fullscreen_vs.h"
 #include "glow_ps.h"
 
@@ -16,20 +19,90 @@ namespace {
 // Must match cbuffer Params in shaders/common.hlsli.
 struct alignas(16) GpuParams {
     float screenSize[2];
-    float glowRadius;
     float intensity;
     float saturation;
-    float cornerRadius;
+    float compression;
     float emaAlpha;
-    float expFalloff;
+    uint32_t windowCount;
+    uint32_t pad0;
+    float levelWeights[AMBI_MAX_LEVELS];
+    uint32_t zOrder[AMBI_MAX_WINDOWS];
     float rects[AMBI_MAX_WINDOWS][4];
     float slotInfo[AMBI_MAX_WINDOWS][4];
 };
 static_assert(sizeof(GpuParams) % 16 == 0);
 
+// Must match cbuffer Blur in shaders/blur_ps.hlsl.
+struct alignas(16) BlurParams {
+    int32_t dir[2];
+    uint32_t level;
+    uint32_t pad;
+};
+
 constexpr UINT kAtlasW = AMBI_EDGE_SAMPLES;
 constexpr UINT kAtlasH = AMBI_MAX_WINDOWS;
 constexpr float kDownscaleLog2 = 2;  // desktop copy is 1/4 res = mip 2 of the full frame
+
+// Picks per-level weights so a window edge (a half plane of light) fades like the configured falloff.
+// Blur level i is close to a Gaussian with sigma = kLevelSigma * texel size of that level (blur sigma 2 texels,
+// plus the box filters of emission and mips and the B-spline upsampling); its response at distance d from a
+// straight edge is erfc(d / (sigma * sqrt 2)) / 2. Non-negative least squares, weighted toward the dim tail
+// where errors show most on black.
+void FitLevelWeights(float radius, bool expFalloff, float (&weights)[AMBI_MAX_LEVELS]) {
+    constexpr int kSamples = 96;
+    constexpr int kLevels = AMBI_BLUR_LEVELS;
+    const double kLevelSigma = std::sqrt(4.0 + 1.0 / 12 + 1.0 / 3);
+    double g[kLevels][kLevels]{}, h[kLevels]{};
+    for (int j = 0; j < kSamples; ++j) {
+        const double d = 6.0 * radius * j / (kSamples - 1);
+        const double x = d / radius;
+        const double cut = std::clamp((x - 2.5) / 1.5, 0.0, 1.0);  // fade out by 4 radii, as before
+        const double target = (expFalloff ? std::exp(-x) : 1 / (1 + x * x)) * (1 - cut * cut * (3 - 2 * cut));
+        const double w2 = 1 / ((target + 0.05) * (target + 0.05));
+        double a[kLevels];
+        for (int i = 0; i < kLevels; ++i)
+            a[i] = 0.5 * std::erfc(d / (kLevelSigma * AMBI_EMIT_SCALE * std::exp2(i) * std::sqrt(2.0)));
+        for (int i = 0; i < kLevels; ++i) {
+            h[i] += w2 * a[i] * target;
+            for (int k = 0; k < kLevels; ++k) g[i][k] += w2 * a[i] * a[k];
+        }
+    }
+    double x[kLevels]{};
+    for (int iter = 0; iter < 500; ++iter)  // projected Gauss-Seidel
+        for (int i = 0; i < kLevels; ++i) {
+            double r = h[i];
+            for (int k = 0; k < kLevels; ++k)
+                if (k != i) r -= g[i][k] * x[k];
+            x[i] = g[i][i] > 0 ? std::max(0.0, r / g[i][i]) : 0;
+        }
+    for (int i = 0; i < AMBI_MAX_LEVELS; ++i) weights[i] = i < kLevels ? static_cast<float>(x[i]) : 0;
+}
+
+// Texture with AMBI_BLUR_LEVELS mips and a render target view per mip.
+bool MakeLevels(ID3D11Device* dev, UINT w, UINT h, DXGI_FORMAT format, Microsoft::WRL::ComPtr<ID3D11Texture2D>& tex,
+                Microsoft::WRL::ComPtr<ID3D11RenderTargetView> (&rtvs)[AMBI_BLUR_LEVELS],
+                Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& srv) {
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = w;
+    td.Height = h;
+    td.MipLevels = AMBI_BLUR_LEVELS;
+    td.ArraySize = 1;
+    td.Format = format;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(dev->CreateTexture2D(&td, nullptr, &tex)) ||
+        FAILED(dev->CreateShaderResourceView(tex.Get(), nullptr, &srv)))
+        return false;
+    for (UINT i = 0; i < AMBI_BLUR_LEVELS; ++i) {
+        D3D11_RENDER_TARGET_VIEW_DESC rd{};
+        rd.Format = format;
+        rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        rd.Texture2D.MipSlice = i;
+        if (FAILED(dev->CreateRenderTargetView(tex.Get(), &rd, &rtvs[i]))) return false;
+    }
+    return true;
+}
 
 bool MakeTarget(ID3D11Device* dev, UINT w, UINT h, DXGI_FORMAT format, bool mips,
                 Microsoft::WRL::ComPtr<ID3D11Texture2D>& tex, Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& rtv,
@@ -64,6 +137,13 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     height_ = out.bottom - out.top;
     smallWidth_ = (width_ + 3) / 4;
     smallHeight_ = (height_ + 3) / 4;
+    // Emission: screen at 1/8 res plus margins, rounded up so every blur level halves exactly.
+    constexpr UINT kAlign = 1u << (AMBI_BLUR_LEVELS - 1);
+    auto emitSize = [](UINT px) {
+        return ((px + AMBI_EMIT_SCALE - 1) / AMBI_EMIT_SCALE + 2 * AMBI_EMIT_PAD + kAlign - 1) / kAlign * kAlign;
+    };
+    emitWidth_ = emitSize(width_);
+    emitHeight_ = emitSize(height_);
 
     ComPtr<IDXGIDevice> dxgiDevice;
     ComPtr<IDXGIAdapter> adapter;
@@ -92,7 +172,10 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, false, baselineTex_, baselineRtv_, baselineSrv_) ||
         !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, false, probeTex_, probeRtv_, probeSrv_) ||
         !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, DXGI_FORMAT_R8_UNORM, false, diffTex_, diffRtv_, diffSrv_) ||
-        !MakeTarget(dev_.Get(), smallWidth_, smallHeight_, kHalf4, false, glowTex_, glowRtv_, glowSrv_))
+        !MakeTarget(dev_.Get(), smallWidth_, smallHeight_, kHalf4, false, glowTex_, glowRtv_, glowSrv_) ||
+        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, true, emitTex_, emitRtv_, emitSrv_) ||
+        !MakeLevels(dev_.Get(), emitWidth_, emitHeight_, kHalf4, tempTex_, tempRtvs_, tempSrv_) ||
+        !MakeLevels(dev_.Get(), emitWidth_, emitHeight_, kHalf4, blurTex_, blurRtvs_, blurSrv_))
         return false;
 
     const D3D11_QUERY_DESC qd{D3D11_QUERY_OCCLUSION, 0};
@@ -104,6 +187,8 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     if (FAILED(dev_->CreateBuffer(&bd, nullptr, &params_))) return false;
+    bd.ByteWidth = sizeof(BlurParams);
+    if (FAILED(dev_->CreateBuffer(&bd, nullptr, &blurParams_))) return false;
 
     D3D11_SAMPLER_DESC smp{};
     smp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -130,6 +215,8 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
            SUCCEEDED(dev_->CreatePixelShader(g_downsample_ps, sizeof g_downsample_ps, nullptr, &downsamplePs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_edge_sample_ps, sizeof g_edge_sample_ps, nullptr, &edgePs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_diff_ps, sizeof g_diff_ps, nullptr, &diffPs_)) &&
+           SUCCEEDED(dev_->CreatePixelShader(g_emit_ps, sizeof g_emit_ps, nullptr, &emitPs_)) &&
+           SUCCEEDED(dev_->CreatePixelShader(g_blur_ps, sizeof g_blur_ps, nullptr, &blurPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_glow_ps, sizeof g_glow_ps, nullptr, &glowPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_composite_ps, sizeof g_composite_ps, nullptr, &compositePs_));
 }
@@ -177,25 +264,32 @@ void Renderer::UploadFrame(ID3D11Texture2D* frame) {
 }
 
 void Renderer::BindCommon() {
-    ID3D11Buffer* cb = params_.Get();
+    ID3D11Buffer* cbs[] = {params_.Get(), blurParams_.Get()};
     ID3D11SamplerState* samplers[] = {linearClamp_.Get(), linearWrapU_.Get()};
     ctx_->IASetInputLayout(nullptr);
     ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx_->VSSetShader(fullscreenVs_.Get(), nullptr, 0);
-    ctx_->PSSetConstantBuffers(0, 1, &cb);
+    ctx_->PSSetConstantBuffers(0, 2, cbs);
     ctx_->PSSetSamplers(0, 2, samplers);
 }
 
 void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& s) {
+    if (s.radius != fitRadius_ || s.expFalloff != fitExp_) {
+        FitLevelWeights(s.radius, s.expFalloff, levelWeights_);
+        fitRadius_ = s.radius;
+        fitExp_ = s.expFalloff;
+    }
     GpuParams p{};
     p.screenSize[0] = static_cast<float>(width_);
     p.screenSize[1] = static_cast<float>(height_);
-    p.glowRadius = s.radius;
     p.intensity = s.intensity;
     p.saturation = s.saturation;
-    p.cornerRadius = s.cornerRadius;
+    p.compression = s.compression;
     p.emaAlpha = s.emaAlpha;
-    p.expFalloff = s.expFalloff ? 1.0f : 0.0f;
+    memcpy(p.levelWeights, levelWeights_, sizeof levelWeights_);
+    for (uint32_t i = 0; i < AMBI_MAX_WINDOWS; ++i)
+        if (slots[i].hwnd) p.zOrder[p.windowCount++] = i;
+    std::sort(p.zOrder, p.zOrder + p.windowCount, [&](uint32_t a, uint32_t b) { return slots[a].z < slots[b].z; });
     for (int i = 0; i < AMBI_MAX_WINDOWS; ++i) {
         const WindowSlot& slot = slots[i];
         if (!slot.hwnd) continue;  // zeroed rect = empty
@@ -219,8 +313,18 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     BindCommon();
 }
 
+void Renderer::SetBlur(int dx, int dy, UINT level) {
+    const BlurParams b{{dx, dy}, level, 0};
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    if (FAILED(ctx_->Map(blurParams_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+    memcpy(mapped.pData, &b, sizeof b);
+    ctx_->Unmap(blurParams_.Get(), 0);
+}
+
 void Renderer::Pass(ID3D11RenderTargetView* rtv, UINT w, UINT h, ID3D11PixelShader* ps,
                     ID3D11ShaderResourceView* srv, ID3D11BlendState* blend) {
+    ID3D11ShaderResourceView* none = nullptr;  // the previous input may be (part of) this target
+    ctx_->PSSetShaderResources(0, 1, &none);
     ctx_->OMSetRenderTargets(1, &rtv, nullptr);
     ctx_->OMSetBlendState(blend, nullptr, 0xffffffff);
     SetViewport(ctx_.Get(), w, h);
@@ -234,7 +338,20 @@ void Renderer::Render(const WindowTracker::Slots& slots, const GlowSettings& s) 
     SetParams(slots, s);
     Pass(atlasRtv_.Get(), kAtlasW, kAtlasH, edgePs_.Get(), desktopSrv_.Get(), emaBlend_.Get());
     Pass(baselineRtv_.Get(), kAtlasW, kAtlasH, edgePs_.Get(), desktopSrv_.Get(), nullptr);
-    Pass(glowRtv_.Get(), smallWidth_, smallHeight_, glowPs_.Get(), atlasSrv_.Get(), nullptr);
+
+    // Bloom: emit, average down into mips (sizes halve exactly), blur every level, sum them.
+    Pass(emitRtv_.Get(), emitWidth_, emitHeight_, emitPs_.Get(), atlasSrv_.Get(), nullptr);
+    ID3D11RenderTargetView* noRtv = nullptr;  // GenerateMips needs it unbound
+    ctx_->OMSetRenderTargets(1, &noRtv, nullptr);
+    ctx_->GenerateMips(emitSrv_.Get());
+    for (UINT level = 0; level < AMBI_BLUR_LEVELS; ++level) {
+        const UINT w = emitWidth_ >> level, h = emitHeight_ >> level;
+        SetBlur(1, 0, level);
+        Pass(tempRtvs_[level].Get(), w, h, blurPs_.Get(), emitSrv_.Get(), nullptr);
+        SetBlur(0, 1, level);
+        Pass(blurRtvs_[level].Get(), w, h, blurPs_.Get(), tempSrv_.Get(), nullptr);
+    }
+    Pass(glowRtv_.Get(), smallWidth_, smallHeight_, glowPs_.Get(), blurSrv_.Get(), nullptr);
     Pass(backBufferRtv_.Get(), width_, height_, compositePs_.Get(), glowSrv_.Get(), nullptr);
 
     ID3D11ShaderResourceView* none = nullptr;  // these targets get bound as RTVs next frame
