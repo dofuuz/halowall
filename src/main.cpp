@@ -1,4 +1,4 @@
-// Ambi-Lightin: desktop wallpaper that glows around windows in their content colors.
+// HaloWall: desktop wallpaper that glows around windows in their content colors.
 //
 // Debug flags: --log <file>  write periodic stats (frames, GPU time, memory)
 //              --seconds <n> exit automatically after n seconds
@@ -40,7 +40,8 @@ constexpr Preset kPresets[] = {{L"Low", L"0.6", 0.6f}, {L"Normal", L"1.0", 1.0f}
 constexpr GUID kDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"Ambi-Lightin";
+constexpr wchar_t kRunValue[] = L"HaloWall";
+constexpr wchar_t kOldRunValue[] = L"Ambi-Lightin";  // the app's name before 0.1.0
 
 FILE* g_log = nullptr;
 UINT g_taskbarCreated = 0;
@@ -121,16 +122,21 @@ App* g_app = nullptr;
 
 bool App::Init(HINSTANCE inst) {
     g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-    if (!configFile_.Open()) Log("config: could not open %%APPDATA%%\\Ambi-Lightin (using defaults)");
+    if (!configFile_.Open()) Log("config: could not open %%APPDATA%%\\HaloWall (using defaults)");
     config_ = configFile_.Load();
     enabled_ = config_.enabled;
+    // Renamed from Ambi-Lightin: an autostart entry under the old name moves over to this exe.
+    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kOldRunValue, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kOldRunValue);
+        SetAutostart(true);
+    }
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = TrayProc;
     wc.hInstance = inst;
-    wc.lpszClassName = L"AmbiLightinTray";
+    wc.lpszClassName = L"HaloWallTray";
     RegisterClassW(&wc);
-    tray_ = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Ambi-Lightin", WS_OVERLAPPED, 0, 0, 0, 0, nullptr,
+    tray_ = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"HaloWall", WS_OVERLAPPED, 0, 0, 0, 0, nullptr,
                             nullptr, inst, nullptr);
     if (!tray_) return false;
     AddTrayIcon();
@@ -152,7 +158,7 @@ void App::AddTrayIcon() {
     icon_.hIcon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(AMBI_ICON_ID), IMAGE_ICON,
                                                 GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
     if (!icon_.hIcon) icon_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(icon_.szTip, L"Ambi-Lightin " AMBI_VERSION_WSTRING);
+    wcscpy_s(icon_.szTip, L"HaloWall " AMBI_VERSION_WSTRING);
     Shell_NotifyIconW(NIM_ADD, &icon_);
 }
 
@@ -331,7 +337,7 @@ bool LogEnabled() {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
-    HANDLE instance = CreateMutexW(nullptr, TRUE, L"Local\\AmbiLightin.Instance");
+    HANDLE instance = CreateMutexW(nullptr, TRUE, L"Local\\HaloWall.Instance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
 
     double maxSeconds = 0;

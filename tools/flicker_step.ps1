@@ -1,5 +1,5 @@
 param([string]$Out, [int]$W = 300, [int]$H = 150, [string]$Pattern = 'solid', [int]$Steps = 64, [int]$StepPx = 1, [int]$X0 = 4540, [int]$Y0 = 30, [string]$Image = '', [switch]$Vertical)
-# Usage: run while ambi-lightin is running; X0/Y0 = screen px of a free desktop area (defaults: a secondary monitor at x=3840).
+# Usage: run while HaloWall is running; X0/Y0 = screen px of a free desktop area (defaults: a secondary monitor at x=3840).
 # Moves a borderless test window across the secondary monitor and samples the glow at fixed window-relative points.
 Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;

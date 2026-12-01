@@ -16,7 +16,7 @@ struct Config {
     std::vector<std::wstring> exclude;  // process names that never glow, e.g. L"obs64.exe"
 };
 
-// %APPDATA%\Ambi-Lightin\config.ini, created with defaults and watched for edits.
+// %APPDATA%\HaloWall\config.ini, created with defaults and watched for edits.
 class ConfigFile {
 public:
     ConfigFile() = default;

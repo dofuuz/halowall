@@ -10,7 +10,7 @@ namespace {
 constexpr wchar_t kSection[] = L"glow";
 
 constexpr wchar_t kDefaultFile[] =
-    L"; Ambi-Lightin settings. Changes apply as soon as the file is saved.\r\n"
+    L"; HaloWall settings. Changes apply as soon as the file is saved.\r\n"
     L"[glow]\r\n"
     L"enabled=1\r\n"
     L"; render rate while something changes (10-240)\r\n"
@@ -55,10 +55,17 @@ ConfigFile::~ConfigFile() {
 bool ConfigFile::Open() {
     PWSTR appData = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData))) return false;
-    dir_ = std::wstring(appData) + L"\\Ambi-Lightin";
+    dir_ = std::wstring(appData) + L"\\HaloWall";
+    const std::wstring oldDir = std::wstring(appData) + L"\\Ambi-Lightin";  // the app's name before 0.1.0
     CoTaskMemFree(appData);
     path_ = dir_ + L"\\config.ini";
     CreateDirectoryW(dir_.c_str(), nullptr);
+
+    // Carry settings over from the old name once; the old folder goes away if nothing else is in it.
+    const std::wstring oldPath = oldDir + L"\\config.ini";
+    if (GetFileAttributesW(path_.c_str()) == INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesW(oldPath.c_str()) != INVALID_FILE_ATTRIBUTES && MoveFileW(oldPath.c_str(), path_.c_str()))
+        RemoveDirectoryW(oldDir.c_str());
 
     // UTF-16 with BOM, so the profile APIs read and write it as Unicode.
     HANDLE f = CreateFileW(path_.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);

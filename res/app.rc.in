@@ -17,11 +17,11 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "Ambi-Lightin: ambient window glow wallpaper"
+            VALUE "FileDescription", "HaloWall: ambient window glow wallpaper"
             VALUE "FileVersion", AMBI_VERSION_STRING
-            VALUE "InternalName", "ambi-lightin"
-            VALUE "OriginalFilename", "ambi-lightin.exe"
-            VALUE "ProductName", "Ambi-Lightin"
+            VALUE "InternalName", "halowall"
+            VALUE "OriginalFilename", "halowall.exe"
+            VALUE "ProductName", "HaloWall"
             VALUE "ProductVersion", AMBI_VERSION_STRING
         END
     END

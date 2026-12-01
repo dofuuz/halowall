@@ -1,6 +1,6 @@
 @echo off
-rem Builds ambi-lightin with VS2022 MSVC + bundled CMake/Ninja.   usage: build.cmd [Release^|Debug] [target]
-rem   build.cmd Release dist  ->  dist/ambi-lightin-<version>-win64.zip
+rem Builds HaloWall with VS2022 MSVC + bundled CMake/Ninja.   usage: build.cmd [Release^|Debug] [target]
+rem   build.cmd Release dist  ->  dist/halowall-<version>-win64.zip
 setlocal
 set CONFIG=%~1
 if "%CONFIG%"=="" set CONFIG=Release

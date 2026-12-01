@@ -2,7 +2,7 @@
 
 namespace {
 
-constexpr wchar_t kClassName[] = L"AmbiLightinWallpaper";
+constexpr wchar_t kClassName[] = L"HaloWallWallpaper";
 
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_ERASEBKGND) return 1;

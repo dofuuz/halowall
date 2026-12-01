@@ -1,5 +1,5 @@
-Ambi-Lightin
-============
+HaloWall
+========
 
 A desktop wallpaper for Windows that makes the area around each window glow in
 that window's colors, like a TV's ambient light. The wallpaper behind the glow
@@ -13,7 +13,7 @@ Requirements
 
 Running
 -------
-1. Put ambi-lightin.exe in any folder and run it. Nothing is installed.
+1. Put halowall.exe in any folder and run it. Nothing is installed.
 2. A tray icon appears (look in the hidden icons area if you don't see it).
    - Right-click: turn the light on/off, brightness, open the settings file,
      start with Windows, exit.
@@ -22,7 +22,7 @@ Running
 
 Settings
 --------
-The settings file is %APPDATA%\Ambi-Lightin\config.ini. It is created with
+The settings file is %APPDATA%\HaloWall\config.ini. It is created with
 defaults on the first run and applied as soon as you save it (tray menu ->
 Open settings file). Each setting is explained in the file.
 
@@ -37,4 +37,4 @@ Notes
 Removing it
 -----------
 1. Tray menu: uncheck "Start with Windows" if you checked it, then Exit.
-2. Delete ambi-lightin.exe and the folder %APPDATA%\Ambi-Lightin.
+2. Delete halowall.exe and the folder %APPDATA%\HaloWall.

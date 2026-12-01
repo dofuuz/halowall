@@ -1,4 +1,6 @@
-# Ambi-Lightin Plan
+# HaloWall Plan
+
+> Named **Ambi-Lightin** until 2026-12-01 (renamed in M6, §8.4 item 4); older sections keep the old name.
 
 A desktop wallpaper for Windows that makes the area around each window glow in that window's content colors, like a TV's Ambilight.
 
@@ -255,6 +257,8 @@ ambi-lightin/
 | **M3 Expansion** ✅ | Multi-monitor (one duplication per output, mixed DPI), start with Windows. (Process exclusion was done in M2; HDR deferred to the backlog, §5.3) | Works with 2 monitors at different DPI — **done 2026-12-01** (§5.4.2): 3840×2160 @100% + 1920×1080 @100%→150%; both monitors glow, the idle monitor renders 0 fps, the scaling change was picked up within 3 s and rebuilt the monitors (dpi scale 1.50), windows dragged across monitors look right (user check). Start with Windows writes the HKCU `Run` value (user check) |
 | **M3.5 Drag flicker** ✅ | §8.2: window-aligned edge sampling (A), motion-aware smoothing (B, later removed), exact integration only if needed (C) — **A done 2026-12-01** (real content 1.5 → 0.15; slight flicker left without smoothing), **B done** (much reduced; slow drags of thin lines still flicker), **C done** (thin lines moving vertically 5.5 → 0.9) + **C2** (colors frozen while a window moves) — **done 2026-12-01**: no visible flicker in the user's drag check (dark Notepad with thin lines, slow vertical/diagonal drags) | Dragging a window with text/UI content shows no visible brightness pulsing; `tools/flicker_step.ps1` on a large real-content window: range ≤ 0.5 (sRGB 0–255, from 1.5), solid windows unchanged; GPU and memory within §2 |
 | **M4 Distribution** 🔶 | Release build, portable zip (installer dropped: user decision), icon, version 0.1.0 | Runs on a clean PC — **implemented 2026-12-01** (§8.3): static CRT, exe depends on system DLLs only; the extracted zip runs from a new folder and creates a default config. **Awaiting a run on another PC** |
+| **M5 Behaviour fixes** | §8.4 items 1–3: Window Peek feedback, fade on show/hide (minimize, maximize, open, close), HDR check | No glow left behind peeked-away windows; glow fades with the window animations; HDR brightness explained (and matched, if it is ours to fix) |
+| **M6 Product** 🔶 | §8.4 items 4–5: name (**done: HaloWall**), settings window (native Win32, English) | Name decided and applied (exe, config folder, autostart value, docs); settings window covers every config key with live preview |
 
 ### 8.1 M2.5 Backlog: glow look (user feedback after M2, 2026-11-29)
 
@@ -344,6 +348,34 @@ What changed, and what each step showed:
 - Verified here: the zip extracted into a new folder runs with no `config.ini` present (default file created, glow on both monitors, exit 0); the user's config was restored afterwards
 - Not done: memory with two monitors is above the single-monitor target (working set ~52–58 MB, private ~96–98 MB; each monitor has its own D3D11 device). Sharing one device per adapter would need a multithreaded device/context design; left as a known item
 
+### 8.4 Backlog after M4 (user feedback 2026-12-01): inspection and plan
+
+**1. Window Peek leaves glow behind hidden windows, drifting to primary colors** (bug, high priority)
+- Inspection: during taskbar Peek, DWM only renders the other windows transparent; they stay visible and uncloaked, so `IsGlowSource` keeps them. Their samples then read the desktop behind them, i.e. our own glow, a feedback loop. Emission boosts saturation (×`saturation`, default 1.2) on every pass of that loop, so the colors drift to primaries. The same loop can happen for any see-through window (acrylic, transparent terminals; §5.6)
+- Plan: (a) diagnostic first: log the window list/classes and DWM attributes while peeking, to find a reliable Peek signal (e.g. a shell window appearing, or windows getting a DWM peek attribute); (b) if there is one, treat peeked-away windows as hidden; (c) independent of Peek, add a general feedback guard: compare each window's samples with our own glow at the same pixels (we know what we rendered); if a window's interior matches our glow, it is see-through and gets excluded (or its colors frozen)
+- Complexity: (a) low, (b) low, (c) medium (needs the rendered glow at full-res positions: sample the 1/4-res glow texture in the edge pass)
+
+**2. Glow pops in/out on minimize, maximize, open and close** (polish, medium priority)
+- Inspection: a window's rect changes immediately (minimized windows drop out of the tracker; a maximized window covers the desktop and capture pauses), while DWM animates the window over ~200 ms. There is no per-window fade
+- Plan: a per-slot presence value animated toward 1 (shown) or 0 (gone), e.g. 150–250 ms (`fade_ms`). Vanished windows keep their slot as a "ghost" (last rect, frozen colors) until faded out, so they aren't reused at once. Emission scales both color and coverage by presence, so a fading window also stops occluding the windows below it. Rendering continues while any fade runs. On restore from minimized/maximized the glow fades in. Following DWM's actual animation geometry is not possible from outside, so the glow fades in place rather than flying to the taskbar
+- Complexity: medium (tracker ghost slots, cbuffer presence in `slotInfo.y`, worker keeps rendering during fades)
+
+**3. Glow looks brighter with Windows HDR on** (investigate first)
+- Inspection: our swap chain is 8-bit SDR (`B8G8R8A8_UNORM`, sRGB-encoded values), so we render the same values either way. In HDR mode Windows composites SDR content with the piecewise sRGB curve at the "SDR content brightness" level, while SDR monitors usually behave like gamma 2.2; the difference is largest in dark tones, and the glow is mostly dark gradients on black. The capture side (DXGI converts the HDR desktop to the requested 8-bit format) could also shift the sampled colors
+- Plan: (a) log the output color space (`IDXGIOutput6::GetDesc1`), max luminance and SDR white level (`DisplayConfigGetDeviceInfo`, `DISPLAYCONFIG_SDR_WHITE_LEVEL`), plus average edge-sample values, and compare HDR on/off with the same windows; (b) if it is the display path: in HDR mode present through an FP16 scRGB swap chain and write `pow(srgbValue, 2.2) × SDRwhite / 80`, which reproduces what an SDR monitor shows (optionally an `hdr_brightness` key); (c) if the capture side differs: capture FP16 (`DuplicateOutput1` with `R16G16B16A16_FLOAT`) and convert explicitly
+- Complexity: (a) low, (b) medium, (c) medium
+
+**4. Name** (decision)
+- "Ambilight" is a registered Philips trademark for TV backlighting; "Ambi-Lightin" is close enough to be a risk once the app is distributed publicly. "Lightin" also reads as a clipped "lighting"
+- Candidates (to be checked for existing products before deciding): a descriptive generic term such as "bias light" (the general name for TV backlighting), or a coined name around glow + window/pane
+- **Decision (2026-12-01): HaloWall** (`halowall.exe`, `%APPDATA%\HaloWall`), proposed by the user after several candidate rounds (glow/pane, sync box/LED strip, bias lighting). Quick web searches found no software named HaloWall; "Halo Wall" is used for wall lamps and wall tiles (different product class), "Halo" alone by many brands (Microsoft games, Cooper Lighting). Philips holds US registrations for AMBILIGHT (#4100739) and AMBI LIGHT (#3211589), which is why the old name was dropped
+- Applied: exe/zip/target name, version resource, tray and wallpaper window classes, mutex, `%APPDATA%\HaloWall` (an old `%APPDATA%\Ambi-Lightin\config.ini` is moved over once, the old folder removed if empty), HKCU `Run` value `HaloWall` (an old `Ambi-Lightin` value is replaced by one for the running exe), docs. Internal `AMBI_*` code prefixes stay
+- Applying a rename (as planned): exe and zip name, window classes/mutex, `%APPDATA%` folder (migrate the old `config.ini` once), HKCU `Run` value (rename on first start if the old one exists), version resource, docs. Complexity: low–medium
+
+**5. Settings window** (feature)
+- Options: native Win32 dialog (trackbars, combo boxes, edit for the exclude list; comctl32 v6 for the modern look; no dependencies, small) vs Dear ImGui on our D3D11 device (faster to build, non-native look, +~0.3–0.5 MB). Either way: opened from the tray, changes apply live (the config hot reload already exists), OK/Apply saves, Cancel restores
+- Complexity: medium (native) / low–medium (ImGui)
+
 ---
 
 ## 9. Risks
@@ -361,4 +393,4 @@ What changed, and what each step showed:
 ## 10. Open Items (decide later)
 - Whether to build a settings UI (MVP uses tray + INI; consider ImGui in M3 or later)
 - ~~Distribution format~~ → portable zip (M4)
-- ~~Product name and icon~~ → Ambi-Lightin, generated icon (`tools/make_icon.py`, M4)
+- ~~Product name and icon~~ → **HaloWall** (M6, §8.4 item 4), generated icon (`tools/make_icon.py`, M4)

@@ -1,6 +1,6 @@
-# Ambi-Lightin
+# HaloWall
 
-A Windows desktop wallpaper that makes the area around each window glow in that window's content colors, like Ambilight.
+A Windows desktop wallpaper that makes the area around each window glow in that window's content colors, like a TV's bias lighting. (Named Ambi-Lightin before 0.1.0.)
 
 - Plan: [plan/PLAN.md](plan/PLAN.md) (reference image: [plan/example.jpg](plan/example.jpg))
 - Toolchain: C++20 · Win32 · Direct3D 11 · HLSL · CMake + Ninja (VS2022-bundled MSVC)
@@ -16,12 +16,12 @@ A Windows desktop wallpaper that makes the area around each window glow in that 
 | M3.5 Drag flicker (window-aligned edge sampling) | ✅ done — [PLAN §8.2](plan/PLAN.md) |
 | M4 Distribution (static CRT, icon, portable zip 0.1.0) | 🔶 implemented, awaiting a run on another PC — [PLAN §8.3](plan/PLAN.md) |
 
-Settings: `%APPDATA%\Ambi-Lightin\config.ini` (tray → Open settings file; saved changes apply immediately)
+Settings: `%APPDATA%\HaloWall\config.ini` (tray → Open settings file; saved changes apply immediately)
 
 ## Build / Run
 ```powershell
 .\build.cmd                                   # Release (.\build.cmd Debug), runs vcvars64.bat internally
-.\build.cmd Release dist                      # portable zip: dist\ambi-lightin-<version>-win64.zip
-.\build\Release\ambi-lightin.exe              # tray icon: right-click menu (on/off, brightness, settings, start with Windows, exit), double-click to toggle
-.\build\Release\ambi-lightin.exe --log stats.log --seconds 20   # debug: stats log (GPU time, memory, edge-sample changes), auto-exit
+.\build.cmd Release dist                      # portable zip: dist\halowall-<version>-win64.zip
+.\build\Release\halowall.exe                  # tray icon: right-click menu (on/off, brightness, settings, start with Windows, exit), double-click to toggle
+.\build\Release\halowall.exe --log stats.log --seconds 20   # debug: stats log (GPU time, memory, edge-sample changes), auto-exit
 ```
