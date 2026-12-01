@@ -253,6 +253,7 @@ ambi-lightin/
 | **M2 Quality** ✅ | Temporal EMA, dithering, rounded corners, pause conditions, Explorer restart / resolution change recovery, config.ini hot reload | Meets the §2 non-functional targets after 1 hour of normal use — **done 2026-11-29**: GPU upload 0.03 / render 0.09 ms (avg), working set 46–55 MB, private memory 63–71 MB (from 103 MB). Manually verified: pause on maximize, Explorer restart, resolution change (3840×2160 → 3440×1440 rebuild), lock, tray presets / settings file |
 | **M2.5 Glow look** ✅ | The 3 visual issues in §8.1 | Natural light spread, no dark gaps, bright windows don't blow out — **done 2026-12-01** (bloom, §5.4.1): in captures, light spreads smoothly in every direction with a monotonic falloff and no gap at window edges; GPU render 0.13–0.5 ms avg, working set 48–49 MB, private 78 MB (+8 MB). Visual sign-off by the user |
 | **M3 Expansion** ✅ | Multi-monitor (one duplication per output, mixed DPI), start with Windows. (Process exclusion was done in M2; HDR deferred to the backlog, §5.3) | Works with 2 monitors at different DPI — **done 2026-12-01** (§5.4.2): 3840×2160 @100% + 1920×1080 @100%→150%; both monitors glow, the idle monitor renders 0 fps, the scaling change was picked up within 3 s and rebuilt the monitors (dpi scale 1.50), windows dragged across monitors look right (user check). Start with Windows writes the HKCU `Run` value (user check) |
+| **M3.5 Drag flicker** | §8.2: window-aligned edge sampling (A), motion-aware smoothing (B), exact integration only if needed (C) | Dragging a window with text/UI content shows no visible brightness pulsing; `tools/flicker_step.ps1` on a large real-content window: range ≤ 0.5 (sRGB 0–255, from 1.5), solid windows unchanged; GPU and memory within §2 |
 | **M4 Distribution** | Release build, portable zip, (optional) installer | Runs on a clean PC |
 
 ### 8.1 M2.5 Backlog: glow look (user feedback after M2, 2026-11-29)
@@ -272,6 +273,31 @@ ambi-lightin/
 1. → Bloom (§5.4.1). Instead of edge strips, the whole window interior emits, which makes the outside profile independent of a strip width
 2. → The interior is part of the emitter, so the glow is continuous across the edge; analytic coverage keeps it off the 4/8 px grid
 3. → `compression` (default 1.0) on the summed light, which also covers overlapping glows (the old screen blend is gone)
+
+### 8.2 M3.5 Backlog: glow brightness flickers while dragging (user feedback after M3, 2026-12-01)
+
+**Symptom**: dragging a window makes its glow pulse in brightness. Reproduces with complex content (text, UI); **not with solid-color windows** (user check, matches the measurements below).
+
+**Measurements** (`tools/flicker_step.ps1`: a TopMost test window moved in 1–2 px steps, glow luma averaged over 7×7 px at fixed window-relative points, sRGB 0–255; secondary monitor at 150%, user config `smoothing_ms=0`)
+
+| Test window | Range of the glow next to the window |
+|---|---|
+| Solid color, 300×150 and 1500×700, step tests and constant-speed drags (`tools/flicker_drag.ps1`, 12–30 px/frame) | 0.1–0.7: **the bloom stage (§5.4.1) is shift-invariant enough**, and no sampling leak outside the window or rect/frame mismatch showed up |
+| Vertical stripes, 300×150 / 900×200 | 1.7–2.3 / 2.7–3.1 |
+| Real screen content (text, UI), 1500×700 | right edge 1.5 (38.5 ↔ 40.0 ≈ ±4.5 % of the light), **periodic with ≈ 32 px** = the texel size of the mip level being sampled (lod ≈ 5.1) |
+
+**Cause**: the edge sample *positions* already follow the window (perimeter positions relative to its rect), but each sample is a single bilinear tap into a mip of the 1/4-res desktop copy (§5.4 step 2, lod 3–6 = 8–64 px texels). Those texels sit on a **fixed screen grid**: as the window moves, the content inside each texel's box changes, so the sampled average swings with a period of one texel. Solid content averages the same in any box, hence no flicker. A drag at ~600 px/s across a 32 px period turns this into ~19 Hz pulsing, visible on the dark background; `smoothing_ms=0` removes the damping the EMA would give (at τ = 150 ms the pulsing would be attenuated ~15×, at the cost of color lag).
+
+**Plan** (in order; stop when the "done when" of M3.5 is met)
+
+| Step | What | Expected effect | Complexity |
+|---|---|---|---|
+| **A. Window-aligned box sampling** | Replace the single tap at lod L with a box average laid out in window coordinates: per edge sample, a grid of taps covering (sample spacing along the edge) × (depth band inside the edge, inset … inset + depth), read from a mip ≥ 2 levels finer, so the tap texel is ≤ ¼–⅛ of the box. The box edges then move with the window; only the fine texels at the box border still snap to the screen grid. Also guarantees the footprint stays inside the window (inset ≥ box half-size + 1 texel) | aliasing amplitude roughly ∝ texel / box → 4–8× smaller (target range ≤ 0.5) | **Low**: `edge_sample_ps.hlsl` plus the lod/tap-count parameters in `SetParams`. Cost: e.g. 64 taps × 128 × 32 atlas texels ≈ 0.26 M taps, negligible next to the bloom passes |
+| **B. Motion-aware smoothing** | Smooth a slot's edge colors only while its window moves (rect changed since the last render, content assumed the same), e.g. τ = 100 ms; static windows keep `smoothing_ms` (0 = immediate response to content changes, as the user prefers) | removes most remaining pulsing during drags without adding lag to video/content changes | **Low**: one flag in `slotInfo`, chosen per slot in `SetParams` from the tracker's previous rect |
+| **C. Exact window-aligned integration** (only if A+B fall short) | Compute the edge colors from the **full-res frame** while it is held during `UploadFrame`: a compute pass sums pixels in window-aligned bands per edge sample (or a summed-area table). Windows move in whole pixels together with their content, so the result is exactly shift-invariant | flicker from sampling gone completely | **Medium–high**: new compute pass and buffers, edge sampling moves from Render to Upload (probe/baseline logic in §4 must follow), SAT precision issues at 4K (needs tiling or integer sums), more GPU time per uploaded frame |
+
+- Not needed (measured): changes to the bloom pyramid, the 1/4-res downsample, or sampling leak/rect-lag handling
+- Verification: `tools/flicker_step.ps1 -Pattern image` (large window with real content) and `-Pattern solid` before/after, plus the user's drag check with a text-heavy window
 
 ---
 
