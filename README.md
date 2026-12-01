@@ -13,7 +13,7 @@ A Windows desktop wallpaper that makes the area around each window glow in that 
 | M2 Quality (pause conditions, recovery, settings, resource targets) | ✅ done |
 | M2.5 Glow look (light spread, edge gaps, brightness compression) | ✅ done |
 | M3 Expansion (multi-monitor, start with Windows) | ✅ done — [PLAN §5.4.2](plan/PLAN.md) |
-| M3.5 Drag flicker (window-aligned edge sampling) | 🔶 steps A and B done, step C in progress — [PLAN §8.2](plan/PLAN.md) |
+| M3.5 Drag flicker (window-aligned edge sampling) | ✅ done — [PLAN §8.2](plan/PLAN.md) |
 
 Settings: `%APPDATA%\Ambi-Lightin\config.ini` (tray → Open settings file; saved changes apply immediately)
 
@@ -21,5 +21,5 @@ Settings: `%APPDATA%\Ambi-Lightin\config.ini` (tray → Open settings file; save
 ```powershell
 .\build.cmd                                   # Release (.\build.cmd Debug), runs vcvars64.bat internally
 .\build\Release\ambi-lightin.exe              # tray icon: right-click menu (on/off, brightness, settings, start with Windows, exit), double-click to toggle
-.\build\Release\ambi-lightin.exe --log stats.log --seconds 20   # debug: stats log, auto-exit
+.\build\Release\ambi-lightin.exe --log stats.log --seconds 20   # debug: stats log (GPU time, memory, edge-sample changes), auto-exit
 ```

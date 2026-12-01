@@ -184,7 +184,7 @@ Build environment
 - `TaskbarCreated` (Explorer restart), `WM_DISPLAYCHANGE`/`WM_DPICHANGED`, lost wallpaper window (`!IsWindow`), `DXGI_ERROR_DEVICE_REMOVED/RESET` → tear down device, capture, wallpaper window and renderer, rebuild them (retry every 1 s on failure)
 
 ### 5.5.2 Resource savings (as implemented in M2)
-- Downscale the captured frame to 1/4 resolution in linear light right away (4×4 box filter), then build mips on that → the 44 MB full-res 4K copy and its mips are gone
+- Downscale the captured frame to 1/4 resolution in linear light right away (4×4 box filter), then build mips on that → the 44 MB full-res 4K copy and its mips are gone (M3.5 step C removed the 1/4-res copy as well: edge colors are now read from the captured frame while it is held, §8.2)
 - Glow spreads diffusely: the farther a pixel is from the edge, the wider the span of edge colors it averages (5 taps, spread ∝ distance) → no rays from the nearest edge point (superseded by bloom in M2.5)
 
 ### 5.6 Known side effects
@@ -206,7 +206,7 @@ Build environment
 | `saturation` | 1.2 | Color saturation boost |
 | `compression` | 1.0 | Tone compression of bright light, `L / (1 + k·L)` (0 = linear). Added in M2.5 |
 | `smoothing_ms` | 150 | Color-change smoothing time constant |
-| `drag_smoothing_ms` | 30 | Smoothing while a window is being moved and for 5× this after its last move (hides sampling jitter; the content doesn't change during a drag, so there is no visible lag). Added in M3.5 |
+| `drag_smoothing_ms` | 30 | Catch-up smoothing of a window's edge colors right after it moved (its colors are frozen while it moves, §8.2 step C2). Added in M3.5 |
 | `exclude` | (empty) | Process names to exclude (comma-separated) |
 
 > `pause_fullscreen` was dropped in M2: when windows and taskbars cover the desktop (≥ 99.5%), there's nothing to light up, so capture always stops. The file is UTF-16 (BOM) and is created with defaults and comments on first run.
@@ -254,7 +254,7 @@ ambi-lightin/
 | **M2 Quality** ✅ | Temporal EMA, dithering, rounded corners, pause conditions, Explorer restart / resolution change recovery, config.ini hot reload | Meets the §2 non-functional targets after 1 hour of normal use — **done 2026-11-29**: GPU upload 0.03 / render 0.09 ms (avg), working set 46–55 MB, private memory 63–71 MB (from 103 MB). Manually verified: pause on maximize, Explorer restart, resolution change (3840×2160 → 3440×1440 rebuild), lock, tray presets / settings file |
 | **M2.5 Glow look** ✅ | The 3 visual issues in §8.1 | Natural light spread, no dark gaps, bright windows don't blow out — **done 2026-12-01** (bloom, §5.4.1): in captures, light spreads smoothly in every direction with a monotonic falloff and no gap at window edges; GPU render 0.13–0.5 ms avg, working set 48–49 MB, private 78 MB (+8 MB). Visual sign-off by the user |
 | **M3 Expansion** ✅ | Multi-monitor (one duplication per output, mixed DPI), start with Windows. (Process exclusion was done in M2; HDR deferred to the backlog, §5.3) | Works with 2 monitors at different DPI — **done 2026-12-01** (§5.4.2): 3840×2160 @100% + 1920×1080 @100%→150%; both monitors glow, the idle monitor renders 0 fps, the scaling change was picked up within 3 s and rebuilt the monitors (dpi scale 1.50), windows dragged across monitors look right (user check). Start with Windows writes the HKCU `Run` value (user check) |
-| **M3.5 Drag flicker** 🔶 | §8.2: window-aligned edge sampling (A), motion-aware smoothing (B), exact integration only if needed (C) — **A done 2026-12-01** (real content 1.5 → 0.15; slight flicker left without smoothing), **B done** (much reduced; slow drags of thin lines still flicker), C next | Dragging a window with text/UI content shows no visible brightness pulsing; `tools/flicker_step.ps1` on a large real-content window: range ≤ 0.5 (sRGB 0–255, from 1.5), solid windows unchanged; GPU and memory within §2 |
+| **M3.5 Drag flicker** ✅ | §8.2: window-aligned edge sampling (A), motion-aware smoothing (B), exact integration only if needed (C) — **A done 2026-12-01** (real content 1.5 → 0.15; slight flicker left without smoothing), **B done** (much reduced; slow drags of thin lines still flicker), **C done** (thin lines moving vertically 5.5 → 0.9) + **C2** (colors frozen while a window moves) — **done 2026-12-01**: no visible flicker in the user's drag check (dark Notepad with thin lines, slow vertical/diagonal drags) | Dragging a window with text/UI content shows no visible brightness pulsing; `tools/flicker_step.ps1` on a large real-content window: range ≤ 0.5 (sRGB 0–255, from 1.5), solid windows unchanged; GPU and memory within §2 |
 | **M4 Distribution** | Release build, portable zip, (optional) installer | Runs on a clean PC |
 
 ### 8.1 M2.5 Backlog: glow look (user feedback after M2, 2026-11-29)
@@ -321,6 +321,19 @@ What changed, and what each step showed:
 **Step B (2026-12-01)**: per-slot EMA blend in `slotInfo.x` — fresh → 1, moving → `drag_smoothing_ms` (default 30 ms, never less than `smoothing_ms`), still → `smoothing_ms`. "Moving" = rect changed within the last 5 × the drag time constant (`WindowSlot::movedAt`), not just since the last render: a real mouse drag has frames without movement, and snapping to the raw samples there would bring the jitter back. After a move the worker keeps rendering for the same 5τ, so the colors converge before rendering stops (idle still 0 renders)
 - Automated measurement can't isolate it: in `tools/flicker_drag.ps1` the probe beside a moving window mostly sees the glow's position lag/timing (±3 levels with B on or off), and the probe parallel to the motion was already ~0.25/frame after A. Verified by the user's drag check instead
 - User check after B: flicker much reduced, but still visible when slowly dragging (vertically/diagonally) a window with thin white horizontal lines on black (e.g. dark Notepad text). Cause: the remaining 4 px-grid term of A at slow speed pulses at ~15 Hz (period 4 frames), which 30 ms smoothing only attenuates ~3×. Decision: do C
+
+**Step C (2026-12-01)**: edge colors come straight from the full-res captured frame, in `UploadFrame` while the frame is still acquired. Per edge sample, 256 taps (Fibonacci lattice over the same box as A), each the linear-light average of 2×2 pixels at **whole-pixel offsets from the window's top-left corner** (all coordinates computed window-relative, then floored). A window that only moves reads exactly the same pixels every frame, so its edge colors can't change
+- Pipeline: upload → `samples` (raw edge colors); render → atlas = EMA(samples) (`ema_ps`, per-slot blend from step B), baseline = copy of samples; probe → diff samples vs baseline only. The 1/4-res desktop copy, its mips and `downsample_ps` are gone. A settings change forces the next frame to be sampled again (samples depend on `inset`)
+- Measured (`tools/flicker_step.ps1`, new `-Pattern hlines` = 1 px white lines on black every 9 px, `-Vertical`): **hlines moving vertically 2.7–5.5 → 0.4–0.9** (the case the user reported); stripes 0.9–1.7 → 0.35–0.97; real content 0.13–0.6; solid 0.17–0.68. What remains is a ±0.2-level term with a 4 px period in every direction and on every pattern: the 1/4-res glow texture being upscaled — below one 8-bit step and below the ±0.5 dither
+- Cost: GPU upload 0.036 → 0.07 ms (4K; ~4 M pixel loads), render unchanged ~0.10 ms; private memory 105.7 → 98.0 MB (2 monitors)
+- User check after C: flicker still visible when dragging a real window (title-bar drag); not reproducible with the test tools, even with the user's Notepad as the test window's content and mouse-like 240 Hz moves
+
+**Step C2 (2026-12-01): rect/frame mismatch during drags**
+- Diagnosis: `--log` now also reports, per 2 s, how much each window's edge samples change between consecutive uploads, split into windows that only moved vs. stood still (`SampleDiagStats`, CPU readback, debug only). Moved-only windows should read identical pixels, yet: synthetic moves 60 % changed, max 32 levels; **the user's real drags 40–75 % changed, up to 114 levels**
+- Cause: while a window is dragged (modal move loop, mouse rate), the rect queried after a frame arrives is often a few pixels ahead of where DWM drew the window in that frame, so the window-aligned taps land on the wrong pixels. Not the window shadow (outside the frame bounds; samples are ≥ `inset` inside). The two can't be reliably synchronized from the outside
+- Fix: samples of a window that moved within the last 50 ms (`GlowSettings::settleMs`, `WindowSlot::movedAt`) are not blended into the atlas (alpha 0: its colors freeze; fresh windows still take theirs). 50 ms after the last move the next frame is force-sampled, and the colors catch up with `drag_smoothing_ms`; rendering continues for settle + 5τ after a move. Trade-off: content that changes during a drag (e.g. a playing video) updates the glow only once the window stops
+- Verified: step tests still converge to the same values after each move; idle renders 0; the user's drag check shows no flicker
+- `tools/flicker_drag.ps1` gained `-Vertical`, `-SubSteps` (mouse-like moves), `-Pattern image|lines2`; `tools/flicker_step.ps1` gained `-Pattern hlines` and `-Vertical`
 
 ---
 

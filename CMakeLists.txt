@@ -10,7 +10,7 @@ set(SHADER_DIR ${CMAKE_SOURCE_DIR}/shaders)
 set(SHADER_OUT ${CMAKE_BINARY_DIR}/shaders)
 file(MAKE_DIRECTORY ${SHADER_OUT})
 set(SHADER_HEADERS)
-foreach(entry fullscreen_vs:vs_5_0 downsample_ps:ps_5_0 edge_sample_ps:ps_5_0 glow_ps:ps_5_0 composite_ps:ps_5_0
+foreach(entry fullscreen_vs:vs_5_0 ema_ps:ps_5_0 edge_sample_ps:ps_5_0 glow_ps:ps_5_0 composite_ps:ps_5_0
               diff_ps:ps_5_0 emit_ps:ps_5_0 blur_ps:ps_5_0)
   string(REPLACE ":" ";" entry ${entry})
   list(GET entry 0 name)

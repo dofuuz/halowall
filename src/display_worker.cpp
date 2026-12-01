@@ -117,9 +117,10 @@ void DisplayWorker::ApplyConfig() {
     glow_.emaAlpha = alpha(config_.smoothingMs);
     const double dragTau = std::max(config_.smoothingMs, config_.dragSmoothingMs);
     glow_.emaAlphaMoving = alpha(dragTau);
-    glow_.movingHoldMs = static_cast<unsigned>(5 * dragTau);  // until the smoothing has converged
+    glow_.movingHoldMs = static_cast<unsigned>(glow_.settleMs + 5 * dragTau);  // until the catch-up has converged
     tracker_.SetExclude(config_.exclude);
     restyle_ = true;
+    forceUpload_ = true;  // edge samples depend on settings (inset), and are only taken from new frames
 }
 
 void DisplayWorker::Run() {
@@ -131,15 +132,18 @@ void DisplayWorker::Run() {
     bool haveFrame = false;    // the renderer holds a desktop frame
     bool pending = false;      // the glow is out of date
     bool probeWanted = false;  // window content may have changed; ask the GPU
+    bool resampleAfterMove = false;  // a window moved: sample the first frame after it has settled
+    auto lastMove = start;
     unsigned content = 0, uploads = 0, probes = 0, probeHits = 0, renders = 0;
     std::vector<RECT> dirty;
 
     // Render now, then keep rendering for a while so the color smoothing converges
-    // (after moves, the stronger drag smoothing).
+    // (after moves: until the window has settled and the drag smoothing has caught up).
     auto invalidate = [&](bool moved) {
         pending = true;
-        const double tau = moved ? std::max(config_.smoothingMs, config_.dragSmoothingMs) : config_.smoothingMs;
-        settleUntil = std::max(settleUntil, Clock::now() + std::chrono::duration_cast<Clock::duration>(Ms(5.0 * tau)));
+        const double ms = moved ? glow_.settleMs + 5.0 * std::max(config_.smoothingMs, config_.dragSmoothingMs)
+                                : 5.0 * config_.smoothingMs;
+        settleUntil = std::max(settleUntil, Clock::now() + std::chrono::duration_cast<Clock::duration>(Ms(ms)));
     };
 
     while (!stop_) {
@@ -215,6 +219,12 @@ void DisplayWorker::Run() {
             continue;
         }
 
+        // Samples taken while a window moved were skipped; take a clean one once it has settled.
+        if (resampleAfterMove && now - lastMove >= std::chrono::milliseconds(glow_.settleMs)) {
+            resampleAfterMove = false;
+            forceUpload_ = true;
+        }
+
         // Wait for a new desktop frame, but not past the next render slot or a probe result.
         const Ms interval(1000.0 / config_.fps);
         UINT timeout = 100;
@@ -228,6 +238,10 @@ void DisplayWorker::Run() {
         if (capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content) {
             ++content;
             const bool moved = tracker_.Update(output_);
+            if (moved) {
+                lastMove = Clock::now();
+                resampleAfterMove = true;
+            }
             if (moved && !tracker_.DesktopVisible(output_)) {
                 desktopHidden_ = true;
                 capture_.ResetDuplication();
@@ -235,14 +249,14 @@ void DisplayWorker::Run() {
                 continue;
             }
             if (moved || forceUpload_) {
-                renderer_.UploadFrame(capture_.Frame());
+                renderer_.UploadFrame(capture_.Frame(), tracker_.Get(), glow_);
                 haveFrame = true;
                 forceUpload_ = false;
                 invalidate(moved);
                 ++uploads;
             } else if (DirtyTouchesWindows(dirty, tracker_.Get())) {
                 // Dirty rects also cover our own wallpaper, so they only say "maybe".
-                renderer_.UploadFrame(capture_.Frame());
+                renderer_.UploadFrame(capture_.Frame(), tracker_.Get(), glow_);
                 haveFrame = probeWanted = true;
                 ++uploads;
             }
@@ -259,7 +273,7 @@ void DisplayWorker::Run() {
             }
         }
         if (probeWanted && !renderer_.ProbePending()) {
-            renderer_.Probe(tracker_.Get(), glow_);
+            renderer_.Probe();
             probeWanted = false;
         }
 
@@ -277,6 +291,10 @@ void DisplayWorker::Run() {
         if (LogEnabled() && now - lastStats >= std::chrono::seconds(2)) {
             const GpuTimeStats up = renderer_.TakeUploadTimes();
             const GpuTimeStats rd = renderer_.TakeRenderTimes();
+            const SampleDiagStats sd = renderer_.TakeSampleDiag();
+            if (sd.movedPairs)
+                Log("[%d] samples: moved %u (changed %u, max diff %.1f) | still %u (changed %u)", index_, sd.movedPairs,
+                    sd.movedChanged, sd.movedMaxDiff, sd.stillPairs, sd.stillChanged);
             PROCESS_MEMORY_COUNTERS_EX mem{};
             GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem), sizeof mem);
             Log("[%d] 2s: content=%u uploads=%u probes=%u hits=%u renders=%u windows=%d | gpu upload %.3f/%.3f "

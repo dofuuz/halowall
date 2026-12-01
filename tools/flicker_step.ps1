@@ -1,4 +1,4 @@
-param([string]$Out, [int]$W = 300, [int]$H = 150, [string]$Pattern = 'solid', [int]$Steps = 64, [int]$StepPx = 1, [int]$X0 = 4540, [int]$Y0 = 30, [string]$Image = '')
+param([string]$Out, [int]$W = 300, [int]$H = 150, [string]$Pattern = 'solid', [int]$Steps = 64, [int]$StepPx = 1, [int]$X0 = 4540, [int]$Y0 = 30, [string]$Image = '', [switch]$Vertical)
 # Usage: run while ambi-lightin is running; X0/Y0 = screen px of a free desktop area (defaults: a secondary monitor at x=3840).
 # Moves a borderless test window across the secondary monitor and samples the glow at fixed window-relative points.
 Add-Type -TypeDefinition @"
@@ -18,6 +18,10 @@ $img = New-Object System.Drawing.Bitmap $W, $H
 $gi = [System.Drawing.Graphics]::FromImage($img)
 if ($Pattern -eq 'image') {
   $src = [System.Drawing.Image]::FromFile($Image); $gi.DrawImage($src, 0, 0, $W, $H)
+} elseif ($Pattern -eq 'hlines') {
+  # thin white lines on black, like dark-mode text rows
+  $gi.Clear([System.Drawing.Color]::Black)
+  for ($y = 6; $y -lt $H; $y += 9) { $gi.FillRectangle([System.Drawing.Brushes]::White, 0, $y, $W, 1) }
 } elseif ($Pattern -eq 'solid') {
   $gi.Clear([System.Drawing.Color]::FromArgb(255, 140, 20))
 } else {
@@ -48,11 +52,12 @@ $points = @(
 )
 $rows = @("step," + (($points | ForEach-Object { $_.n }) -join ','))
 for ($s = 0; $s -le $Steps; $s++) {
-  $x = $x0 + $s * $StepPx
-  [U]::SetWindowPos($f.Handle, [IntPtr](-1), $x, $y0, $W, $H, 0x50) | Out-Null
+  $x = $x0; $y = $y0
+  if ($Vertical) { $y = $y0 + $s * $StepPx } else { $x = $x0 + $s * $StepPx }
+  [U]::SetWindowPos($f.Handle, [IntPtr](-1), $x, $y, $W, $H, 0x50) | Out-Null
   [System.Windows.Forms.Application]::DoEvents()
   Start-Sleep -Milliseconds 120
-  $vals = $points | ForEach-Object { Luma (& $_.dx $x) (& $_.dy $y0) }
+  $vals = $points | ForEach-Object { Luma (& $_.dx $x) (& $_.dy $y) }
   $rows += "$s," + ($vals -join ',')
 }
 $f.Close()

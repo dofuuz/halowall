@@ -1,57 +1,66 @@
 #include "common.hlsli"
 
-// Renders the edge atlas: pixel (k, slot) = color just inside window `slot` at perimeter position k.
-Texture2D<float4> desktop : register(t0);  // captured desktop at 1/4 resolution, full mip chain, linear color
+// Samples the window edges of a captured frame: pixel (k, slot) = color just inside window `slot` at
+// perimeter position k (linear light).
+Texture2D<float4> frame : register(t0);  // captured frame, full resolution, B8G8R8A8_UNORM (sRGB-encoded)
 
-static const int kTaps = 8;  // per box side
+static const int kTaps = 256;  // per edge sample, each averaging 2x2 pixels
 
-// Point on the perimeter, walked clockwise from the top-left corner (t in [0, 1)),
-// with the edge direction there and the normal pointing into the window.
-void PerimeterFrame(float4 r, float t, out float2 p, out float2 along, out float2 inward) {
-    float w = r.z - r.x, h = r.w - r.y;
+float3 SrgbToLinear(float3 c) {
+    return c <= 0.04045 ? c / 12.92 : pow(abs((c + 0.055) / 1.055), 2.4);
+}
+
+// Point on the perimeter of a w x h window, relative to its top-left corner, walked clockwise
+// (t in [0, 1)), with the edge direction there and the normal pointing into the window.
+void PerimeterFrame(float w, float h, float t, out float2 p, out float2 along, out float2 inward) {
     float s = t * 2 * (w + h);
     if (s < w) {
-        p = float2(r.x + s, r.y); along = float2(1, 0); inward = float2(0, 1);
+        p = float2(s, 0); along = float2(1, 0); inward = float2(0, 1);
         return;
     }
     s -= w;
     if (s < h) {
-        p = float2(r.z, r.y + s); along = float2(0, 1); inward = float2(-1, 0);
+        p = float2(w, s); along = float2(0, 1); inward = float2(-1, 0);
         return;
     }
     s -= h;
     if (s < w) {
-        p = float2(r.z - s, r.w); along = float2(-1, 0); inward = float2(0, -1);
+        p = float2(w - s, h); along = float2(-1, 0); inward = float2(0, -1);
         return;
     }
     s -= w;
-    p = float2(r.x, r.w - s); along = float2(0, -1); inward = float2(1, 0);
+    p = float2(0, h - s); along = float2(0, -1); inward = float2(1, 0);
 }
 
 float4 main(VsOut i) : SV_Target {
     uint slot = (uint)i.pos.y;
     float4 r = rects[slot];
     if (r.z <= r.x) discard;
-    float4 info = slotInfo[slot];  // x: EMA blend, y: tap lod, z: inset px, w: box length along the edge px
+    float4 info = slotInfo[slot];  // z: inset px, w: box length along the edge px
 
+    // Everything below is in whole pixels relative to the window's top-left corner. Windows move by whole
+    // pixels together with their content, so a window that only moves reads exactly the same pixels every
+    // frame: its edge colors can't change (sampling on a fixed screen grid made the glow flicker during drags).
+    const int2 origin = int2(r.xy);
+    const int2 size = int2(r.zw - r.xy);
     float2 p, along, inward;
-    PerimeterFrame(r, i.pos.x / AMBI_EDGE_SAMPLES, p, along, inward);
+    PerimeterFrame(size.x, size.y, i.pos.x / AMBI_EDGE_SAMPLES, p, along, inward);
 
-    // Box average laid out in window coordinates: (box length along the edge) x (depth band inset .. 2 * inset).
-    // The taps move with the window, and each reads a texel ~1/8 of the box, so the fixed screen grid of the
-    // desktop copy barely shows as the window moves (a single coarse tap made the colors pulse while dragging).
-    float halfSize = min(r.z - r.x, r.w - r.y) * 0.5 - 1;
-    float texel = exp2(info.y + 2);                             // tap texel in output px (desktop copy is 1/4 res)
-    float keepOut = min(max(info.z, texel), halfSize);          // taps and their footprint stay inside the window
-    float2 lo = r.xy + keepOut, hi = r.zw - keepOut;
-    // Fibonacci lattice instead of a regular grid: every tap has its own offset against the screen grid,
-    // so the small per-tap errors cancel out even on regular patterns (stripes, table rules, text lines).
+    // Box: (box length along the edge) x (depth band inset .. 2 * inset), taps on a Fibonacci lattice,
+    // kept inside the inset-shrunk window so corners fold inward and nothing outside the window is read.
+    const int keepOut = (int)ceil(min(info.z, min(size.x, size.y) * 0.5 - 1));
+    const int2 lo = max(keepOut, 0), hi = max(size - 2 - keepOut, lo);
+    const int2 last = int2(screenSize) - 1;
     float3 c = 0;
-    [unroll] for (int k = 0; k < kTaps * kTaps; ++k) {
-        float u = ((k + 0.5) / (kTaps * kTaps) - 0.5) * info.w;
+    [loop] for (int k = 0; k < kTaps; ++k) {
+        float u = ((k + 0.5) / kTaps - 0.5) * info.w;
         float v = info.z * (1 + frac(k * 0.6180340));
-        float2 q = clamp(p + along * u + inward * v, lo, hi);  // corners: fold onto the inner rect
-        c += desktop.SampleLevel(linearClamp, q / screenSize, info.y).rgb;
+        int2 q = origin + clamp((int2)floor(p + along * u + inward * v), lo, hi);
+        // 2x2 pixels, each linearized before averaging; clamped to the screen for windows partly off it.
+        c += SrgbToLinear(frame.Load(int3(clamp(q, 0, last), 0)).rgb);
+        c += SrgbToLinear(frame.Load(int3(clamp(q + int2(1, 0), 0, last), 0)).rgb);
+        c += SrgbToLinear(frame.Load(int3(clamp(q + int2(0, 1), 0, last), 0)).rgb);
+        c += SrgbToLinear(frame.Load(int3(clamp(q + int2(1, 1), 0, last), 0)).rgb);
     }
-    return float4(c / (kTaps * kTaps), info.x);
+    return float4(c / (4 * kTaps), 1);
 }

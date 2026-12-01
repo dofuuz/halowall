@@ -1,4 +1,4 @@
-param([string]$Out, [int]$W = 300, [int]$H = 150, [string]$Pattern = 'solid', [int]$Speed = 12, [int]$Frames = 75, [int]$X0 = 4400, [int]$Y0 = 30)
+param([string]$Out, [int]$W = 300, [int]$H = 150, [string]$Pattern = 'solid', [int]$Speed = 12, [int]$Frames = 75, [int]$X0 = 4400, [int]$Y0 = 30, [switch]$Vertical, [string]$Image = '', [int]$SubSteps = 1)
 # Usage: run while ambi-lightin is running; X0/Y0 = screen px of a free desktop area (defaults: a secondary monitor at x=3840).
 # Moves a test window at constant speed (px per ~16 ms) and samples the glow at window-relative points while moving.
 Add-Type -TypeDefinition @"
@@ -17,6 +17,12 @@ $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.TopMost = $true; $f
 $img = New-Object System.Drawing.Bitmap $W, $H
 $gi = [System.Drawing.Graphics]::FromImage($img)
 if ($Pattern -eq 'solid') { $gi.Clear([System.Drawing.Color]::FromArgb(255, 140, 20)) }
+elseif ($Pattern -eq 'image') { $gi.DrawImage([System.Drawing.Image]::FromFile($Image), 0, 0, $W, $H) }
+elseif ($Pattern -eq 'lines2') {
+  # black window with two thin white lines near the top, like a dark editor with two rows of text
+  $gi.Clear([System.Drawing.Color]::Black)
+  foreach ($ly in 40, 58) { $gi.FillRectangle([System.Drawing.Brushes]::White, 20, $ly, $W - 40, 2) }
+}
 else {
   $cols = @([System.Drawing.Color]::FromArgb(230,30,30), [System.Drawing.Color]::FromArgb(30,60,230),
             [System.Drawing.Color]::FromArgb(30,200,60), [System.Drawing.Color]::FromArgb(240,220,30))
@@ -39,13 +45,19 @@ function Luma([int]$px, [int]$py) {
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $series = @{ below = @(); right = @() }
 for ($k = 0; $k -lt $Frames; $k++) {
-  while ($sw.Elapsed.TotalMilliseconds -lt $k * 16.7) { }
-  $x = $x0 + $k * $Speed
-  [U2]::SetWindowPos($f.Handle, [IntPtr](-1), $x, $y0, $W, $H, 0x50) | Out-Null
+  # SubSteps > 1: split each frame's motion into smaller moves spread over the frame, like a mouse drag
+  # (the window position then keeps changing between the frame DWM composes and the moment we query it)
+  for ($j = 1; $j -le $SubSteps; $j++) {
+    while ($sw.Elapsed.TotalMilliseconds -lt ($k + ($j - 1) / $SubSteps) * 16.7) { }
+    $d = [int][math]::Round(($k - 1 + $j / $SubSteps) * $Speed)
+    $x = $x0; $y = $y0
+    if ($Vertical) { $y = $y0 + $d } else { $x = $x0 + $d }
+    [U2]::SetWindowPos($f.Handle, [IntPtr](-1), $x, $y, $W, $H, 0x50) | Out-Null
+  }
   [System.Windows.Forms.Application]::DoEvents()
   if ($k -ge 15) {  # skip the start: the glow is still catching up with the motion
-    $series.below += Luma ($x + $W / 2) ($y0 + $H + 30)
-    $series.right += Luma ($x + $W + 40) ($y0 + $H / 2)
+    $series.below += Luma ($x + $W / 2) ($y + $H + 30)
+    $series.right += Luma ($x + $W + 40) ($y + $H / 2)
   }
 }
 $f.Close()
