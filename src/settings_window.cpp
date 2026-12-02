@@ -50,6 +50,8 @@ void SettingsWindow::Open(HINSTANCE inst, ConfigFile& file, const Config& curren
         file_ = &file;
         preview_ = std::move(preview);
         initial_ = draft_ = current;
+        const INITCOMMONCONTROLSEX controls{sizeof controls, ICC_BAR_CLASSES};  // trackbar
+        InitCommonControlsEx(&controls);
         hwnd_ = CreateDialogParamW(inst, MAKEINTRESOURCEW(IDD_SETTINGS), nullptr, DialogProc, reinterpret_cast<LPARAM>(this));
         if (!hwnd_) return;
     }

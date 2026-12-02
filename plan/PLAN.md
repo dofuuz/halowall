@@ -140,7 +140,7 @@ tools/make_icon.py            # renders res/app.ico (Pillow + NumPy)
 | Stage | Status |
 |---|---|
 | M0 spikes, M1 MVP, M2 quality, M2.5 bloom, M3 multi-monitor, M3.5 drag flicker | ✅ done |
-| M4 distribution (static CRT, icon, portable zip 0.1.0) | 🔶 awaiting a run on another PC (this PC has no Windows Sandbox) |
+| M4 distribution (static CRT, icon, portable zip 0.1.0) | 🔶 zip rebuilt 2026-12-02 with M5 and M6; awaiting a run on another PC (this PC has no Windows Sandbox) |
 | M5 behaviour fixes: fade, Window Peek, HDR | ✅ done |
 | M6 product: name (HaloWall), settings window | ✅ done |
 
@@ -149,6 +149,7 @@ Work one item at a time: finish, verify with the user, commit, then the next.
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design
 - Not implemented: battery-saver fps cap
+- Editors that truncate the config file before writing it can make the watcher read it half-written (seen as a moment of defaults; with the settings window open, an unsaved edit could be lost). Hypothesis from the log, not reproduced on its own; a size check in `ConfigFile::Changed` would fix the empty-file case
 - Switching HDR off can let a few 8-bit frames of the still-HDR desktop through before the rebuild (wrong colors for a moment; user saw no flicker)
 
 ---
