@@ -14,7 +14,6 @@ struct Config {
     float compression = 1.0f;           // tone compression of bright light (0 = linear)
     float smoothingMs = 150;            // edge color smoothing time constant (0 = off)
     float fadeMs = 200;                 // fade a window's glow in/out when it appears/disappears (0 = off)
-    bool peekFade = true;               // Window Peek: peek=fade (glow fades out) | freeze (colors held, glow stays)
     std::vector<std::wstring> exclude;  // process names that never glow, e.g. L"obs64.exe"
 };
 

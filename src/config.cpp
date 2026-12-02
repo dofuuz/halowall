@@ -31,8 +31,6 @@ constexpr wchar_t kDefaultFile[] =
     L"smoothing_ms=150\r\n"
     L"; fade time in ms when a window's glow appears or disappears (open, close, minimize; 0 = none)\r\n"
     L"fade_ms=200\r\n"
-    L"; during Window Peek (taskbar thumbnail hover): fade = glow fades out, freeze = glow stays with held colors\r\n"
-    L"peek=fade\r\n"
     L"; process names that never glow, comma separated (e.g. obs64.exe, vlc.exe)\r\n"
     L"exclude=\r\n";
 
@@ -103,9 +101,6 @@ Config ConfigFile::Load() const {
     wchar_t buf[1024]{};
     GetPrivateProfileStringW(kSection, L"falloff", L"inv_square", buf, 64, p);
     c.expFalloff = _wcsicmp(buf, L"exp") == 0;
-
-    GetPrivateProfileStringW(kSection, L"peek", L"fade", buf, 64, p);
-    c.peekFade = _wcsicmp(buf, L"freeze") != 0;
 
     GetPrivateProfileStringW(kSection, L"exclude", L"", buf, 1024, p);
     std::wstring name;

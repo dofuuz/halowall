@@ -148,28 +148,6 @@ void DisplayWorker::Run() {
         settleUntil = std::max(settleUntil, Clock::now() + std::chrono::duration_cast<Clock::duration>(Ms(ms)));
     };
 
-    // Renders and presents the glow. Fades windows in and out (shown/hidden, Window Peek) by at most one frame's
-    // worth of time per render, so a change after a long idle still fades; stays pending until every fade is done.
-    auto renderGlow = [&](Clock::time_point t, Ms interval) {
-        const double stepMs = std::min(Ms(t - lastRender).count(), interval.count());
-        const float step = config_.fadeMs > 0 ? static_cast<float>(stepMs / config_.fadeMs) : 1.0f;
-        bool fading = false;
-        for (WindowSlot& s : tracker_.GetMutable()) {
-            if (!s.hwnd) continue;
-            const float target = s.gone || (peek_ && config_.peekFade) ? 0.0f : 1.0f;
-            s.presence = s.presence < target ? std::min(target, s.presence + step) : std::max(target, s.presence - step);
-            fading |= s.presence != target;
-        }
-        renderer_.Render(tracker_.Get(), glow_);
-        const HRESULT hr = renderer_.Present();
-        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) rebuild_ = true;
-        tracker_.MarkRendered();
-        tracker_.ReleaseFaded();
-        lastRender = t;
-        pending = fading;
-        ++renders;
-    };
-
     while (!stop_) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -222,34 +200,27 @@ void DisplayWorker::Run() {
 
         // Window Peek: while it runs, DWM owns a hidden window of class LivePreview (no API reports it). The other
         // windows turn to glass, so their samples would show our own glow and feed it back into itself. All colors
-        // are frozen, and with peek=fade the glow fades out. Peek stays on for a moment after the window goes:
-        // it is recreated when the cursor moves to another thumbnail, and DWM is still animating the windows back.
-        // The colors thaw only with the first upload after that, so no glass sample reaches the glow.
+        // are frozen (the glow stays as it was). Peek stays on for a moment after the window goes: it is recreated
+        // when the cursor moves to another thumbnail, and DWM is still animating the windows back. The colors thaw
+        // only with the first upload after that, so no glass sample reaches the glow.
         const bool peekNow = FindWindowW(L"LivePreview", nullptr) != nullptr;
         if (peekNow) lastPeek = now;
         if (const bool peek = peekNow || (peek_ && now - lastPeek < kPeekHold); peek != peek_) {
             peek_ = peek;
             Log("[%d] Window Peek %s", index_, peek ? "on" : "off");
-            if (peek)
+            if (peek) {
                 glow_.freezeColors = true;
-            else
+            } else {
                 forceUpload_ = true;  // fresh samples, then the colors thaw
-            invalidate(false);  // render the fade
+                invalidate(false);    // our presents bring the frame for that
+            }
         }
 
         // Nothing of this monitor's desktop visible (maximized/fullscreen apps): capture stays off; just watch the windows.
-        // Fades still render from the samples we have: a Peek turns the covering windows to glass, so peek=fade
-        // must fade the glow out here too.
         if (desktopHidden_) {
             tracker_.Update(output_);
             if (!tracker_.DesktopVisible(output_)) {
-                if (haveFrame && pending) {
-                    const Ms interval(1000.0 / config_.fps);
-                    if (now - lastRender >= interval) renderGlow(now, interval);
-                    Wait(pending ? static_cast<DWORD>(std::ceil(interval.count())) : 250);
-                } else {
-                    Wait(250);
-                }
+                Wait(250);
                 continue;
             }
             desktopHidden_ = false;
@@ -330,7 +301,27 @@ void DisplayWorker::Run() {
         }
 
         now = Clock::now();
-        if (haveFrame && (pending || now < settleUntil) && now - lastRender >= interval) renderGlow(now, interval);
+        if (haveFrame && (pending || now < settleUntil) && now - lastRender >= interval) {
+            // Fade windows in and out (shown/hidden); at most one frame's worth of time per render, so a change
+            // after a long idle still fades.
+            const double stepMs = std::min(Ms(now - lastRender).count(), interval.count());
+            const float step = config_.fadeMs > 0 ? static_cast<float>(stepMs / config_.fadeMs) : 1.0f;
+            bool fading = false;
+            for (WindowSlot& s : tracker_.GetMutable()) {
+                if (!s.hwnd) continue;
+                const float target = s.gone ? 0.0f : 1.0f;
+                s.presence = s.presence < target ? std::min(target, s.presence + step) : std::max(target, s.presence - step);
+                fading |= s.presence != target;
+            }
+            renderer_.Render(tracker_.Get(), glow_);
+            const HRESULT hr = renderer_.Present();
+            if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) rebuild_ = true;
+            tracker_.MarkRendered();
+            tracker_.ReleaseFaded();
+            lastRender = now;
+            pending = fading;  // keep rendering until every fade is done
+            ++renders;
+        }
 
         if (LogEnabled() && now - lastStats >= std::chrono::seconds(2)) {
             const GpuTimeStats up = renderer_.TakeUploadTimes();
