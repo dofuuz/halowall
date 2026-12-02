@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdio>
 #include <cmath>
 #include <vector>
 
@@ -251,8 +250,7 @@ void DisplayWorker::Run() {
         if (renderer_.ProbePending()) {
             timeout = 1;
         } else if (haveFrame && (pending || now < settleUntil)) {
-            // In ms: mixing Ms with the clock's nanosecond duration would give the count in ns (a ~1000x too long
-            // wait that stalled renders, e.g. fades, until some other frame arrived).
+            // Convert to Ms explicitly: the clock's duration counts in ns.
             const double left = Ms(interval - (now - lastRender)).count();
             timeout = left > 0 ? static_cast<UINT>(std::ceil(left)) : 0;
         }
@@ -330,9 +328,6 @@ void DisplayWorker::Run() {
             if (sd.sampleCount)
                 Log("[%d] samples: mean sRGB luma of window edges %.1f (%u samples)", index_,
                     sd.sampleLumaSum / sd.sampleCount, sd.sampleCount);
-            if (sd.movedPairs)
-                Log("[%d] samples: moved %u (changed %u, max diff %.1f) | still %u (changed %u)", index_, sd.movedPairs,
-                    sd.movedChanged, sd.movedMaxDiff, sd.stillPairs, sd.stillChanged);
             PROCESS_MEMORY_COUNTERS_EX mem{};
             GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem), sizeof mem);
             Log("[%d] 2s: content=%u uploads=%u probes=%u hits=%u renders=%u windows=%d | gpu upload %.3f/%.3f "

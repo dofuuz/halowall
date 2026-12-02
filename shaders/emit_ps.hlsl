@@ -6,7 +6,7 @@
 Texture2D<float4> atlas : register(t0);
 
 // Perimeter position of the edge point nearest to p (inside or outside the rect);
-// matches PerimeterPoint in edge_sample_ps.
+// matches PerimeterFrame in edge_sample_ps.
 float PerimeterParam(float4 r, float2 p) {
     float w = r.z - r.x, h = r.w - r.y;
     float2 hs = float2(w, h) * 0.5;

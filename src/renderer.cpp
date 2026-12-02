@@ -198,7 +198,7 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     smp.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
     if (FAILED(dev_->CreateSamplerState(&smp, &linearWrapU_))) return false;
 
-    // atlas = new * a + old * (1 - a); a comes from ema_ps (per slot: fresh, unsettled, recently moved or still).
+    // atlas = new * a + old * (1 - a); a comes from ema_ps (per slot, see SetParams).
     D3D11_BLEND_DESC blend{};
     auto& rt = blend.RenderTarget[0];
     rt.BlendEnable = TRUE;
@@ -279,50 +279,19 @@ void Renderer::DiagnoseSamples(const WindowTracker::Slots& slots) {
     ctx_->CopyResource(diagStaging_.Get(), samplesTex_.Get());
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(ctx_->Map(diagStaging_.Get(), 0, D3D11_MAP_READ, 0, &m))) return;  // stalls; debug only
-    std::vector<float> cur(kAtlasW * kAtlasH);
     for (UINT y = 0; y < kAtlasH; ++y) {
+        if (!slots[y].hwnd || slots[y].gone) continue;
         const auto* row = reinterpret_cast<const uint16_t*>(static_cast<const BYTE*>(m.pData) + y * m.RowPitch);
         for (UINT x = 0; x < kAtlasW; ++x) {
             float l = 0;
             const float w[3] = {0.2126f, 0.7152f, 0.0722f};
             for (int c = 0; c < 3; ++c) l += w[c] * DirectX::PackedVector::XMConvertHalfToFloat(row[x * 4 + c]);
             l = std::clamp(l, 0.0f, 1.0f);
-            cur[y * kAtlasW + x] = 255 * (l <= 0.0031308f ? 12.92f * l : 1.055f * std::pow(l, 1 / 2.4f) - 0.055f);
+            diag_.sampleLumaSum += 255 * (l <= 0.0031308f ? 12.92f * l : 1.055f * std::pow(l, 1 / 2.4f) - 0.055f);
         }
-    }
-    ctx_->Unmap(diagStaging_.Get(), 0);
-    for (UINT i = 0; i < AMBI_MAX_WINDOWS; ++i) {
-        if (!slots[i].hwnd || slots[i].gone) continue;
-        for (UINT x = 0; x < kAtlasW; ++x) diag_.sampleLumaSum += cur[i * kAtlasW + x];
         diag_.sampleCount += kAtlasW;
     }
-    if (!diagPrev_.empty()) {
-        for (UINT i = 0; i < AMBI_MAX_WINDOWS; ++i) {
-            const WindowSlot& s = slots[i];
-            if (!s.hwnd || s.hwnd != diagPrevHwnds_[i]) continue;
-            const RECT& p = diagPrevRects_[i];
-            const bool sameSize = s.rect.right - s.rect.left == p.right - p.left && s.rect.bottom - s.rect.top == p.bottom - p.top;
-            if (!sameSize) continue;  // resized: samples legitimately differ
-            const bool moved = !EqualRect(&s.rect, &p);
-            float maxDiff = 0;
-            for (UINT x = 0; x < kAtlasW; ++x)
-                maxDiff = std::max(maxDiff, std::fabs(cur[i * kAtlasW + x] - diagPrev_[i * kAtlasW + x]));
-            const bool changed = maxDiff > 1.0f;
-            if (moved) {
-                ++diag_.movedPairs;
-                diag_.movedChanged += changed;
-                diag_.movedMaxDiff = std::max(diag_.movedMaxDiff, maxDiff);
-            } else {
-                ++diag_.stillPairs;
-                diag_.stillChanged += changed;
-            }
-        }
-    }
-    diagPrev_ = std::move(cur);
-    for (UINT i = 0; i < AMBI_MAX_WINDOWS; ++i) {
-        diagPrevRects_[i] = slots[i].rect;
-        diagPrevHwnds_[i] = slots[i].hwnd;
-    }
+    ctx_->Unmap(diagStaging_.Get(), 0);
 }
 
 void Renderer::BindCommon() {
@@ -364,10 +333,8 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         const float spacing = 2 * ((r - l) + (b - t)) / AMBI_EDGE_SAMPLES;
         const float boxLength = std::max(2 * spacing, s.inset);
         const float rect[4] = {l, t, r, b};
-        // Fresh windows take their samples as they are; unsettled samples are skipped (the colors freeze
-        // during a drag, when the content doesn't change anyway).
-        // Frozen: ghosts, every window during Window Peek (their samples show something else now) and windows
-        // that haven't settled after a move.
+        // Fresh windows take their samples as they are. Frozen: ghosts, every window during Window Peek (the
+        // capture shows glass) and windows that haven't settled after a move.
         const bool frozen = slot.gone || s.freezeColors || !samplesSettled_[i];
         const float alpha = slot.fresh ? 1.0f : frozen ? 0.0f : s.emaAlpha;
         const float info[4] = {alpha, slot.presence, s.inset, boxLength};

@@ -3,7 +3,6 @@
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 #include <optional>
-#include <vector>
 #include "window_tracker.h"
 
 struct GlowSettings {
@@ -23,13 +22,9 @@ struct GpuTimeStats {
     unsigned count = 0;
 };
 
-// Debug (--log): how much windows' edge samples change between consecutive uploads, split by whether the
-// window moved in between. Moved-only windows should read identical pixels (their content moves with them).
+// Debug (--log): edge samples of live windows, sRGB luma 0-255 (HDR comparison).
 struct SampleDiagStats {
-    unsigned movedPairs = 0, movedChanged = 0;   // slot pairs where the window moved / and its samples changed
-    unsigned stillPairs = 0, stillChanged = 0;   // the same for windows that stayed put (content changes)
-    float movedMaxDiff = 0;                      // largest sample change of a moved window, sRGB 0-255
-    double sampleLumaSum = 0;                    // edge samples of live windows, sRGB 0-255 (HDR comparison)
+    double sampleLumaSum = 0;
     unsigned sampleCount = 0;
 };
 
@@ -136,9 +131,6 @@ private:
     bool profiling_ = false;
     void DiagnoseSamples(const WindowTracker::Slots& slots);
     ComPtr<ID3D11Texture2D> diagStaging_;
-    std::vector<float> diagPrev_;  // previous upload's samples, sRGB 0-255 luma per atlas texel
-    RECT diagPrevRects_[AMBI_MAX_WINDOWS]{};
-    HWND diagPrevHwnds_[AMBI_MAX_WINDOWS]{};
     SampleDiagStats diag_;
     // Per slot: the latest samples were taken while the window stood still (see UploadFrame).
     bool samplesSettled_[AMBI_MAX_WINDOWS]{};
