@@ -123,7 +123,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             GetClientRect(h, &rc);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, RGB(255, 255, 255));
-            DrawTextW(dc, L"ambi-lightin M0 spike (GDI)", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            DrawTextW(dc, L"halowall M0 spike (GDI)", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         EndPaint(h, &ps);
         return 0;
@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = WndProc;
     wc.hInstance = inst;
-    wc.lpszClassName = L"AmbiLightinSpike";
+    wc.lpszClassName = L"HaloWallSpike";
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     RegisterClassW(&wc);
 
@@ -170,7 +170,7 @@ int main(int argc, char** argv) {
     const int cy = GetSystemMetrics(SM_CYSCREEN);
 
     DWORD ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (g_opt.layered ? WS_EX_LAYERED : 0);
-    HWND hwnd = CreateWindowExW(ex, wc.lpszClassName, L"ambi-lightin spike", WS_POPUP, 0, 0, cx, cy,
+    HWND hwnd = CreateWindowExW(ex, wc.lpszClassName, L"halowall spike", WS_POPUP, 0, 0, cx, cy,
                                 nullptr, nullptr, inst, nullptr);
     if (!hwnd) {
         printf("FAIL: CreateWindowEx %lu\n", GetLastError());

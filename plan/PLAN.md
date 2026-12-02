@@ -1,8 +1,6 @@
 # HaloWall Plan
 
-> Named **Ambi-Lightin** until 2026-12-01 (renamed in M6, §8.4 item 4); older sections keep the old name.
-
-A desktop wallpaper for Windows that makes the area around each window glow in that window's content colors, like a TV's Ambilight.
+A desktop wallpaper for Windows that makes the area around each window glow in that window's content colors, like a TV's bias lighting.
 
 - Written: 2026-11-29
 - Target OS: Windows 11 (dev machine 10.0.26300), x64
@@ -82,7 +80,7 @@ Build environment
 ## 4. Architecture
 
 ```
-┌─────────────────────────── Ambi-Lightin.exe (single process) ───────────────────────────┐
+┌─────────────────────────────── halowall.exe (single process) ───────────────────────────┐
 │                                                                                       │
 │  [WindowTracker]                 [DesktopCapture]              [WallpaperHost]        │
 │  EnumWindows + DWM attributes    DXGI Desktop Duplication      WorkerW/Progman attach │
@@ -195,7 +193,7 @@ Build environment
 
 ---
 
-## 6. Settings (`%APPDATA%\Ambi-Lightin\config.ini`, hot reload)
+## 6. Settings (`%APPDATA%\HaloWall\config.ini`, hot reload)
 
 | Key | Default | Description |
 |---|---|---|
@@ -212,14 +210,14 @@ Build environment
 
 > `pause_fullscreen` was dropped in M2: when windows and taskbars cover the desktop (≥ 99.5%), there's nothing to light up, so capture always stops. The file is UTF-16 (BOM) and is created with defaults and comments on first run.
 
-Tray menu: on/off · intensity presets (low/medium/high) · open settings file · start with Windows (HKCU `Run` value `Ambi-Lightin` = quoted exe path; off by default, the check mark reflects the registry) · exit
+Tray menu: on/off · intensity presets (low/medium/high) · open settings file · start with Windows (HKCU `Run` value `HaloWall` = quoted exe path; off by default, the check mark reflects the registry) · exit
 
 ---
 
 ## 7. Project Structure
 
 ```
-ambi-lightin/
+halowall/
 ├─ CMakeLists.txt
 ├─ CMakePresets.json          # x64-debug / x64-release (Ninja + MSVC)
 ├─ res/
@@ -342,9 +340,9 @@ What changed, and what each step showed:
 ### 8.3 M4: distribution (2026-12-01)
 - User decisions: portable zip only (no installer: settings live in `%APPDATA%`, autostart is a tray toggle), an icon drawn by Claude, version 0.1.0, verification by static checks here plus a run on another PC (this PC is Windows 11 Home: no Windows Sandbox)
 - Static CRT (`CMAKE_MSVC_RUNTIME_LIBRARY` = `MultiThreaded`): before, the exe needed `MSVCP140`/`VCRUNTIME140*` (VC++ Redistributable); now `dumpbin /dependents` lists only system DLLs (d3d11, dxgi, dwmapi, user32, shell32, gdi32, ole32, wtsapi32, advapi32, kernel32, the shcore API set). Exe 344 KB
-- `res/app.rc.in` / `res/version.h.in` (configured from the CMake project version): icon and VERSIONINFO; tray tooltip "Ambi-Lightin 0.1.0"; the tray uses the icon's small size
+- `res/app.rc.in` / `res/version.h.in` (configured from the CMake project version): icon and VERSIONINFO; tray tooltip "HaloWall 0.1.0"; the tray uses the icon's small size
 - Icon: `tools/make_icon.py` (Pillow + NumPy) renders `res/app.ico` at 16–256 px, each size drawn separately: a dark window with a light border and a hue-wheel glow around it (wider glow at tray sizes)
-- Packaging: `build.cmd Release dist` → `dist/ambi-lightin-0.1.0-win64.zip` (186 KB: exe + `res/README.txt`, an end-user README covering requirements, tray menu, settings, removal)
+- Packaging: `build.cmd Release dist` → `dist/halowall-0.1.0-win64.zip` (186 KB: exe + `res/README.txt`, an end-user README covering requirements, tray menu, settings, removal)
 - Verified here: the zip extracted into a new folder runs with no `config.ini` present (default file created, glow on both monitors, exit 0); the user's config was restored afterwards
 - Not done: memory with two monitors is above the single-monitor target (working set ~52–58 MB, private ~96–98 MB; each monitor has its own D3D11 device). Sharing one device per adapter would need a multithreaded device/context design; left as a known item
 
@@ -366,11 +364,10 @@ What changed, and what each step showed:
 - Complexity: (a) low, (b) medium, (c) medium
 
 **4. Name** (decision)
-- "Ambilight" is a registered Philips trademark for TV backlighting; "Ambi-Lightin" is close enough to be a risk once the app is distributed publicly. "Lightin" also reads as a clipped "lighting"
+- Formerly "Ambi-Lightin"; renamed because it was too close to Philips' "Ambilight" trademark (TV backlighting)
 - Candidates (to be checked for existing products before deciding): a descriptive generic term such as "bias light" (the general name for TV backlighting), or a coined name around glow + window/pane
-- **Decision (2026-12-01): HaloWall** (`halowall.exe`, `%APPDATA%\HaloWall`), proposed by the user after several candidate rounds (glow/pane, sync box/LED strip, bias lighting). Quick web searches found no software named HaloWall; "Halo Wall" is used for wall lamps and wall tiles (different product class), "Halo" alone by many brands (Microsoft games, Cooper Lighting). Philips holds US registrations for AMBILIGHT (#4100739) and AMBI LIGHT (#3211589), which is why the old name was dropped
-- Applied: exe/zip/target name, version resource, tray and wallpaper window classes, mutex, `%APPDATA%\HaloWall` (an old `%APPDATA%\Ambi-Lightin\config.ini` is moved over once, the old folder removed if empty), HKCU `Run` value `HaloWall` (an old `Ambi-Lightin` value is replaced by one for the running exe), docs. Internal `AMBI_*` code prefixes stay
-- Applying a rename (as planned): exe and zip name, window classes/mutex, `%APPDATA%` folder (migrate the old `config.ini` once), HKCU `Run` value (rename on first start if the old one exists), version resource, docs. Complexity: low–medium
+- **Decision (2026-12-01): HaloWall** (`halowall.exe`, `%APPDATA%\HaloWall`), proposed by the user after several candidate rounds (glow/pane, sync box/LED strip, bias lighting). Quick web searches found no software named HaloWall; "Halo Wall" is used for wall lamps and wall tiles (different product class), "Halo" alone by many brands (Microsoft games, Cooper Lighting)
+- Applied: exe/zip/target name, version resource, tray and wallpaper window classes, mutex, `%APPDATA%\HaloWall`, HKCU `Run` value `HaloWall`, docs. Internal `AMBI_*` code prefixes stay
 
 **5. Settings window** (feature)
 - Options: native Win32 dialog (trackbars, combo boxes, edit for the exclude list; comctl32 v6 for the modern look; no dependencies, small) vs Dear ImGui on our D3D11 device (faster to build, non-native look, +~0.3–0.5 MB). Either way: opened from the tray, changes apply live (the config hot reload already exists), OK/Apply saves, Cancel restores

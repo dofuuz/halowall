@@ -1,6 +1,6 @@
 # HaloWall
 
-A Windows desktop wallpaper that makes the area around each window glow in that window's content colors, like a TV's bias lighting. (Named Ambi-Lightin before 0.1.0.)
+A Windows desktop wallpaper that makes the area around each window glow in that window's content colors, like a TV's bias lighting.
 
 - Plan: [plan/PLAN.md](plan/PLAN.md) (reference image: [plan/example.jpg](plan/example.jpg))
 - Toolchain: C++20 · Win32 · Direct3D 11 · HLSL · CMake + Ninja (VS2022-bundled MSVC)

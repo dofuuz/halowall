@@ -41,7 +41,6 @@ constexpr GUID kDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0
 
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValue[] = L"HaloWall";
-constexpr wchar_t kOldRunValue[] = L"Ambi-Lightin";  // the app's name before 0.1.0
 
 FILE* g_log = nullptr;
 UINT g_taskbarCreated = 0;
@@ -125,11 +124,6 @@ bool App::Init(HINSTANCE inst) {
     if (!configFile_.Open()) Log("config: could not open %%APPDATA%%\\HaloWall (using defaults)");
     config_ = configFile_.Load();
     enabled_ = config_.enabled;
-    // Renamed from Ambi-Lightin: an autostart entry under the old name moves over to this exe.
-    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kOldRunValue, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kOldRunValue);
-        SetAutostart(true);
-    }
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = TrayProc;
