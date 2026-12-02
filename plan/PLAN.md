@@ -72,6 +72,11 @@ Frame loop of a worker:
 - While Peek runs, `dwm.exe` owns a hidden top-level window of class `LivePreview` (no window attribute marks Peek). The peeked-away windows turn to glass that shows our own glow, so sampling them would feed the glow back into itself
 - Each worker loop checks `FindWindowW(L"LivePreview", nullptr)`. Peek counts as on while it exists and for 500 ms after (it is recreated between thumbnails); every window's colors are frozen and thaw with the first upload after that
 
+### HDR
+- Capture: see edge sampling. An 8-bit duplication of an HDR desktop maps SDR content brighter and clips it (gray 128 → 165, red 200,40,40 → 255,16,16); FP16 samples equal SDR-mode ones within 0.02/255 (static solid-color windows)
+- Output: DWM decodes our sRGB back buffer with the piecewise sRGB curve, an SDR monitor shows it with ~2.2 gamma, so the dim tail looked lifted. `composite_ps` writes `LinearToSrgb(pow(srgb, 2.2))` to a 10-bit sRGB swap chain, dithered by 1/255 before the curve and 1/1023 after
+- Saturation is not adjusted: in HDR mode the glow and the windows look alike (user); how SDR mode may stretch colors on a wide-gamut panel is not reproduced
+
 ### Pause, recovery, multi-monitor
 - Windows and taskbars cover ≥ 99.5% of a monitor → release that monitor's duplication; re-check the layout at 4 Hz
 - Locked session, display off, or turned off → release capture
@@ -130,29 +135,18 @@ tools/make_icon.py            # renders res/app.ico (Pillow + NumPy)
 |---|---|
 | M0 spikes, M1 MVP, M2 quality, M2.5 bloom, M3 multi-monitor, M3.5 drag flicker | ✅ done |
 | M4 distribution (static CRT, icon, portable zip 0.1.0) | 🔶 awaiting a run on another PC (this PC has no Windows Sandbox) |
-| M5 behaviour fixes: fade ✅, Window Peek ✅, HDR | 🔶 HDR next |
-| M6 product: name ✅ (HaloWall), settings window | ⬜ |
+| M5 behaviour fixes: fade, Window Peek, HDR | ✅ done |
+| M6 product: name ✅ (HaloWall), settings window | 🔶 settings window next |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 
-### M5-3 HDR (next)
-- Confirmed (user screenshots): with Windows HDR on, the glow is brighter and less saturated
-- Log (`display:` line per monitor build, mean edge-sample luma in `--log`): HDR on → SDR content white 240 nits (SDR mode: 80). Edge samples of the same windows: sRGB luma 37–51 with HDR off, **77–82 with HDR on**: the 8-bit duplication of the HDR desktop maps SDR content brighter (and clips highlights), so the input already differs. The output side (DWM showing our 8-bit SDR glow at 240 nits with the piecewise sRGB curve) likely adds to it
-- Steps:
-  1. ✅ Capture: in HDR mode duplicate as FP16 scRGB, scale by 80 / SDR white, clip negatives, scale highlights above SDR white down to it. HDR on/off and SDR white are polled once a second
-     - Six static solid-color windows, SDR white 240 nits: HDR samples equal the SDR ones within 0.02 of 255. User: saturation better, color holds while the SDR brightness slider moves, HDR video glows well, HDR on/off switches smoothly; glow still brighter than in SDR mode (step 2)
-     - The 8-bit mapping that caused the problem, seen in one leftover frame while HDR was switched off: gray 128 → 165, red 200,40,40 → 255,16,16
-  2. ✅ Output: `composite_ps` pre-compensates for DWM's piecewise sRGB decoding (`LinearToSrgb(pow(srgb, 2.2))`) into a 10-bit sRGB swap chain, dithered by 1/255 before the curve and 1/1023 after
-     - User: closer to SDR mode with the curve; FP16 and this look about the same on screen. The first version (10-bit, dither only 1/1023) showed banding; FP16 scRGB did not
-     - Why not FP16 scRGB (the planned one): GPU memory 283 vs 202 MB and render 0.22 vs 0.11 ms, brightness slider lag, and Win+PrintScreen saves its glow 3× too bright (240 / 80). On screen both give the same light (within 0.02% over 8931 points); step 1 only gives the dim tail 1.5–3.8× too bright
-  3. Saturation: HDR mode shows sRGB colors accurately, SDR mode on a wide-gamut panel stretches them; decide with the user whether to match that
-
-### M6 settings window
+### M6 settings window (next)
 - Native Win32 dialog in English (trackbars, combo boxes, edit for `exclude`; comctl32 v6), opened from the tray. Changes apply live through the existing hot reload; OK/Apply saves, Cancel restores. Covers every config key
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design
 - Not implemented: battery-saver fps cap
+- Switching HDR off can let a few 8-bit frames of the still-HDR desktop through before the rebuild (wrong colors for a moment; user saw no flicker)
 
 ---
 
@@ -162,6 +156,7 @@ Work one item at a time: finish, verify with the user, commit, then the next.
 - **Glow model**: the first version (nearest-edge SDF per pixel at 1/4 res) gave ray/seam patterns and a dark band at window edges → replaced by bloom
 - **Drag flicker** had three causes, fixed in order: sampling a fixed-grid mip (texels moved relative to content), averaging in sRGB before linearizing, and the rect running ahead of the drawn frame (→ 50 ms freeze). Motion-aware smoothing was tried and removed once colors froze during moves
 - **Window Peek**: a capture fingerprint of our own dithered output was tried and dropped (peeked windows are tinted glass and never match). Freeze only; a fade-out mode was removed (user decision)
+- **HDR output**: FP16 scRGB was built and dropped: same light on screen (within 0.02%), but GPU memory 283 vs 202 MB (4K + 1080p), render 0.22 vs 0.11 ms, brightness-slider lag, and Win+PrintScreen saves its glow 3× too bright (240 / 80). 10-bit with only 1/1023 dither showed banding
 - **Name**: HaloWall; the former name was too close to Philips' "Ambilight" trademark. Internal `AMBI_*` prefixes stay
 - **Distribution**: portable zip only, no installer (settings live in `%APPDATA%`, autostart is a tray toggle); static CRT, exe depends on system DLLs only
 - **Risk**: the wallpaper attach depends on undocumented Explorer window structure, which may change in Insider builds; the attach code is isolated in `wallpaper_host` and logs its mode
