@@ -138,7 +138,9 @@ Work one item at a time: finish, verify with the user, commit, then the next.
 - Confirmed (user screenshots): with Windows HDR on, the glow is brighter and less saturated
 - Log (`display:` line per monitor build, mean edge-sample luma in `--log`): HDR on → SDR content white 240 nits (SDR mode: 80). Edge samples of the same windows: sRGB luma 37–51 with HDR off, **77–82 with HDR on**: the 8-bit duplication of the HDR desktop maps SDR content brighter (and clips highlights), so the input already differs. The output side (DWM showing our 8-bit SDR glow at 240 nits with the piecewise sRGB curve) likely adds to it
 - Steps:
-  1. Capture: when HDR is on, duplicate as FP16 (`DuplicateOutput1` with `R16G16B16A16_FLOAT`, scRGB) and normalize by SDR white / 80, so edge colors match SDR mode; compare the logged luma
+  1. ✅ Capture: in HDR mode duplicate as FP16 scRGB, scale by 80 / SDR white, clip negatives, scale highlights above SDR white down to it. HDR on/off and SDR white are polled once a second
+     - Six static solid-color windows, SDR white 240 nits: HDR samples equal the SDR ones within 0.02 of 255. User: saturation better, color holds while the SDR brightness slider moves, HDR video glows well, HDR on/off switches smoothly; glow still brighter than in SDR mode (step 2)
+     - The 8-bit mapping that caused the problem, seen in one leftover frame while HDR was switched off: gray 128 → 165, red 200,40,40 → 255,16,16
   2. Output: FP16 scRGB swap chain in HDR mode writing `pow(srgb, 2.2) × SDRwhite / 80` (SDR-monitor look); compare screenshots
   3. Saturation: HDR mode shows sRGB colors accurately, SDR mode on a wide-gamut panel stretches them; decide with the user whether to match that
 

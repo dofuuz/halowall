@@ -2,12 +2,21 @@
 
 // Samples the window edges of a captured frame: pixel (k, slot) = color just inside window `slot` at
 // perimeter position k (linear light).
-Texture2D<float4> frame : register(t0);  // captured frame, full resolution, B8G8R8A8_UNORM (sRGB-encoded)
+Texture2D<float4> frame : register(t0);  // captured frame, full resolution: 8-bit sRGB or, in HDR mode, FP16 scRGB
 
 static const int kTaps = 256;  // per edge sample, each averaging 2x2 pixels
 
 float3 SrgbToLinear(float3 c) {
     return c <= 0.04045 ? c / 12.92 : pow(abs((c + 0.055) / 1.055), 2.4);
+}
+
+// One frame pixel in linear light, 1 = SDR white. HDR highlights are scaled down to that, keeping their hue;
+// wide-gamut colors (negative components) are clipped to sRGB.
+float3 LoadLinear(int2 p, int2 last) {
+    float3 c = frame.Load(int3(clamp(p, 0, last), 0)).rgb;
+    if (scRgbScale <= 0) return SrgbToLinear(c);
+    c = clamp(c * scRgbScale, 0, 1000);
+    return c / max(1, max(c.r, max(c.g, c.b)));
 }
 
 // Point on the perimeter of a w x h window, relative to its top-left corner, walked clockwise
@@ -57,10 +66,10 @@ float4 main(VsOut i) : SV_Target {
         float v = info.z * (1 + frac(k * 0.6180340));
         int2 q = origin + clamp((int2)floor(p + along * u + inward * v), lo, hi);
         // 2x2 pixels, each linearized before averaging; clamped to the screen for windows partly off it.
-        c += SrgbToLinear(frame.Load(int3(clamp(q, 0, last), 0)).rgb);
-        c += SrgbToLinear(frame.Load(int3(clamp(q + int2(1, 0), 0, last), 0)).rgb);
-        c += SrgbToLinear(frame.Load(int3(clamp(q + int2(0, 1), 0, last), 0)).rgb);
-        c += SrgbToLinear(frame.Load(int3(clamp(q + int2(1, 1), 0, last), 0)).rgb);
+        c += LoadLinear(q, last);
+        c += LoadLinear(q + int2(1, 0), last);
+        c += LoadLinear(q + int2(0, 1), last);
+        c += LoadLinear(q + int2(1, 1), last);
     }
     return float4(c / (4 * kTaps), 1);
 }

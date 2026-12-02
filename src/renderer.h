@@ -13,6 +13,7 @@ struct GlowSettings {
     float inset = 24;          // how far inside the window edge colors are sampled, px
     float emaAlpha = 1.0f;     // per-render blend factor toward newly sampled edge colors
     unsigned settleMs = 50;       // edge samples of a window that moved more recently than this are not used
+    float sdrWhiteNits = 80;   // brightness of SDR white in captured HDR (scRGB) frames
     bool expFalloff = false;
     bool freezeColors = false;  // keep every window's edge colors (Window Peek: the capture shows glass windows)
 };
@@ -86,6 +87,7 @@ private:
     ComPtr<ID3D11Texture2D> frameTex_;       // last captured texture we made a view for
     ComPtr<ID3D11Texture2D> frameCopy_;      // only if the capture texture can't be sampled directly
     ComPtr<ID3D11ShaderResourceView> frameSrv_;
+    bool frameScRgb_ = false;                // FP16 scRGB (HDR mode) instead of 8-bit sRGB
     ComPtr<ID3D11Texture2D> atlasTex_;       // smoothed edge colors (what the glow shows)
     ComPtr<ID3D11RenderTargetView> atlasRtv_;
     ComPtr<ID3D11ShaderResourceView> atlasSrv_;

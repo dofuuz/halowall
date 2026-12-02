@@ -28,6 +28,17 @@ bool DesktopCapture::Init(HMONITOR monitor) {
     if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                  levels, 2, D3D11_SDK_VERSION, &device_, nullptr, &context_)))
         return false;
+
+    ComPtr<IDXGIOutput6> out6;
+    DXGI_OUTPUT_DESC1 d1{};
+    if (SUCCEEDED(output_.As(&out6)) && SUCCEEDED(out6->GetDesc1(&d1))) {
+        display_.hdr = d1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+        display_.maxNits = d1.MaxLuminance;
+        display_.bitsPerColor = d1.BitsPerColor;
+    }
+    FindTarget();
+    colorMode_ = ReadColorMode();
+    display_.sdrWhiteNits = ReadSdrWhite();
     Duplicate();  // a failure here is retried by the main loop
     return true;
 }
@@ -37,8 +48,10 @@ bool DesktopCapture::Duplicate() {
     ComPtr<IDXGIOutput5> out5;
     HRESULT hr;
     if (SUCCEEDED(output_.As(&out5))) {
-        const DXGI_FORMAT formats[] = {DXGI_FORMAT_B8G8R8A8_UNORM};
-        hr = out5->DuplicateOutput1(device_.Get(), 0, 1, formats, &dup_);
+        // In HDR mode an 8-bit duplication shows SDR content too bright and clips highlights.
+        const DXGI_FORMAT formats[] = {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM};
+        const UINT skip = display_.hdr ? 0 : 1;
+        hr = out5->DuplicateOutput1(device_.Get(), 0, 2 - skip, formats + skip, &dup_);
     } else {
         hr = output_->DuplicateOutput(device_.Get(), &dup_);
     }
@@ -87,24 +100,15 @@ void DesktopCapture::Release() {
     holding_ = false;
 }
 
-DesktopCapture::DisplayInfo DesktopCapture::QueryDisplayInfo() const {
-    DisplayInfo info;
-    ComPtr<IDXGIOutput6> out6;
-    DXGI_OUTPUT_DESC1 d1{};
-    if (output_ && SUCCEEDED(output_.As(&out6)) && SUCCEEDED(out6->GetDesc1(&d1))) {
-        info.hdr = d1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-        info.maxNits = d1.MaxLuminance;
-        info.bitsPerColor = d1.BitsPerColor;
-    }
-    // SDR white level: find this output's display path by its GDI device name.
+void DesktopCapture::FindTarget() {
     UINT32 pathCount = 0, modeCount = 0;
-    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS) return info;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS) return;
     std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
     std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
     if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr) !=
         ERROR_SUCCESS)
-        return info;
-    for (UINT32 i = 0; i < pathCount; ++i) {
+        return;
+    for (UINT32 i = 0; i < pathCount && !haveTarget_; ++i) {
         DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
         source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
         source.header.size = sizeof source;
@@ -112,14 +116,34 @@ DesktopCapture::DisplayInfo DesktopCapture::QueryDisplayInfo() const {
         source.header.id = paths[i].sourceInfo.id;
         if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || wcscmp(source.viewGdiDeviceName, deviceName_))
             continue;
-        DISPLAYCONFIG_SDR_WHITE_LEVEL white{};
-        white.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
-        white.header.size = sizeof white;
-        white.header.adapterId = paths[i].targetInfo.adapterId;
-        white.header.id = paths[i].targetInfo.id;
-        if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS)
-            info.sdrWhiteNits = white.SDRWhiteLevel * 80.0f / 1000.0f;  // 1000 = 80 nits
-        break;
+        targetAdapter_ = paths[i].targetInfo.adapterId;
+        targetId_ = paths[i].targetInfo.id;
+        haveTarget_ = true;
     }
-    return info;
+}
+
+UINT32 DesktopCapture::ReadColorMode() const {
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO info{};
+    info.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+    info.header.size = sizeof info;
+    info.header.adapterId = targetAdapter_;
+    info.header.id = targetId_;
+    if (!haveTarget_ || DisplayConfigGetDeviceInfo(&info.header) != ERROR_SUCCESS) return colorMode_;
+    return info.value;
+}
+
+float DesktopCapture::ReadSdrWhite() const {
+    DISPLAYCONFIG_SDR_WHITE_LEVEL white{};
+    white.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
+    white.header.size = sizeof white;
+    white.header.adapterId = targetAdapter_;
+    white.header.id = targetId_;
+    if (!haveTarget_ || DisplayConfigGetDeviceInfo(&white.header) != ERROR_SUCCESS || !white.SDRWhiteLevel)
+        return display_.sdrWhiteNits;
+    return white.SDRWhiteLevel * 80.0f / 1000.0f;  // 1000 = 80 nits
+}
+
+bool DesktopCapture::RefreshDisplay() {
+    display_.sdrWhiteNits = ReadSdrWhite();
+    return ReadColorMode() == colorMode_;
 }

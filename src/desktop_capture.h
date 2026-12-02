@@ -11,7 +11,9 @@ public:
     enum class Result { Timeout, Content, PointerOnly, Lost };
 
     bool Init(HMONITOR monitor);
-    bool Duplicate();  // (re)creates the duplication; may fail transiently (secure desktop, mode change)
+    // (Re)creates the duplication; may fail transiently (secure desktop, mode change). In HDR mode frames are FP16
+    // scRGB (linear, 1.0 = 80 nits), otherwise 8-bit sRGB.
+    bool Duplicate();
     bool HasDuplication() const { return dup_ != nullptr; }
     void ResetDuplication();
 
@@ -24,17 +26,23 @@ public:
     ID3D11DeviceContext* Context() const { return context_.Get(); }
     const RECT& OutputRect() const { return rect_; }
 
-    // Display state, for the log: HDR (advanced color) on, its peak luminance, and the brightness Windows gives
-    // SDR content in HDR mode ("SDR content brightness"), in nits; 0 where unknown.
+    // HDR (advanced color) on, its peak luminance, and the brightness Windows gives SDR content in HDR mode
+    // ("SDR content brightness"; 80 in SDR mode), in nits.
     struct DisplayInfo {
         bool hdr = false;
         float maxNits = 0;
-        float sdrWhiteNits = 0;
+        float sdrWhiteNits = 80;
         unsigned bitsPerColor = 0;
     };
-    DisplayInfo QueryDisplayInfo() const;
+    const DisplayInfo& Display() const { return display_; }
+    // Re-reads the SDR white level. False: the color mode (HDR on/off) changed, rebuild.
+    bool RefreshDisplay();
 
 private:
+    void FindTarget();
+    UINT32 ReadColorMode() const;
+    float ReadSdrWhite() const;
+
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<IDXGIOutput1> output_;
@@ -42,6 +50,11 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
     RECT rect_{};
     wchar_t deviceName_[32]{};  // GDI name of the output, e.g. \\.\DISPLAY1
+    LUID targetAdapter_{};      // DisplayConfig target driven by the output, if found
+    UINT32 targetId_ = 0;
+    bool haveTarget_ = false;
+    UINT32 colorMode_ = 0;      // advanced color flags at Init
+    DisplayInfo display_;
     bool holding_ = false;
     std::vector<BYTE> meta_;
 };

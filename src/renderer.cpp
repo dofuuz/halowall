@@ -15,6 +15,7 @@
 #include "emit_ps.h"
 #include "fullscreen_vs.h"
 #include "glow_ps.h"
+#include "log.h"
 
 namespace {
 
@@ -24,7 +25,7 @@ struct alignas(16) GpuParams {
     float intensity;
     float saturation;
     float compression;
-    float unused0;
+    float scRgbScale;
     uint32_t windowCount;
     uint32_t pad0;
     float levelWeights[AMBI_MAX_LEVELS];
@@ -234,6 +235,8 @@ ID3D11ShaderResourceView* Renderer::FrameView(ID3D11Texture2D* frame) {
         frameSrv_.Reset();
         D3D11_TEXTURE2D_DESC td;
         frame->GetDesc(&td);
+        frameScRgb_ = td.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+        Log("capture: %s frames", frameScRgb_ ? "FP16 scRGB" : "8-bit sRGB");
         ID3D11Texture2D* source = frame;
         if (!(td.BindFlags & D3D11_BIND_SHADER_RESOURCE)) {
             td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -316,6 +319,7 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     p.intensity = s.intensity;
     p.saturation = s.saturation;
     p.compression = s.compression;
+    p.scRgbScale = frameScRgb_ ? 80 / s.sdrWhiteNits : 0;
     memcpy(p.levelWeights, levelWeights_, sizeof levelWeights_);
     for (uint32_t i = 0; i < AMBI_MAX_WINDOWS; ++i)
         if (slots[i].hwnd) p.zOrder[p.windowCount++] = i;

@@ -6,7 +6,7 @@ cbuffer Params : register(b0) {
     float  intensity;
     float  saturation;
     float  compression;   // light' = light / (1 + compression * luminance)
-    float  unused0;
+    float  scRgbScale;    // captured frame is scRGB (HDR mode): factor that makes SDR white 1; 0 = 8-bit sRGB
     uint   windowCount;   // valid entries in zOrder
     uint   pad0;
     float4 levelWeights[AMBI_MAX_LEVELS / 4];  // glow = sum of blurred levels times these

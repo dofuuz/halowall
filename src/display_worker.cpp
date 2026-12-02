@@ -94,7 +94,8 @@ bool DisplayWorker::Build() {
     forceUpload_ = true;
     Log("[%d] built: %s, output %ld,%ld %ldx%ld, dpi scale %.2f", index_, host_.Mode(), output_.left, output_.top,
         output_.right - output_.left, output_.bottom - output_.top, dpiScale_);
-    const DesktopCapture::DisplayInfo di = capture_.QueryDisplayInfo();
+    const DesktopCapture::DisplayInfo& di = capture_.Display();
+    glow_.sdrWhiteNits = di.sdrWhiteNits;
     Log("[%d] display: HDR %s, %u bits per color, peak %.0f nits, SDR content white %.0f nits", index_,
         di.hdr ? "on" : "off", di.bitsPerColor, di.maxNits, di.sdrWhiteNits);
     return true;
@@ -129,6 +130,7 @@ void DisplayWorker::Run() {
     auto settleUntil = start;
     auto lastStats = start;
     auto nextBuild = start;
+    auto lastDisplayCheck = start;
     bool haveFrame = false;    // the renderer holds a desktop frame
     bool pending = false;      // the glow is out of date
     bool probeWanted = false;  // window content may have changed; ask the GPU
@@ -212,6 +214,21 @@ void DisplayWorker::Run() {
             } else {
                 forceUpload_ = true;  // fresh samples, then the colors thaw
                 invalidate(false);    // our presents bring the frame for that
+            }
+        }
+
+        // HDR switched on or off, or the "SDR content brightness" slider moved: no message reports these reliably.
+        if (now - lastDisplayCheck >= std::chrono::seconds(1)) {
+            lastDisplayCheck = now;
+            if (!capture_.RefreshDisplay()) {
+                rebuild_ = true;
+                continue;
+            }
+            if (const float nits = capture_.Display().sdrWhiteNits; nits != glow_.sdrWhiteNits) {
+                Log("[%d] SDR content white %.0f -> %.0f nits", index_, glow_.sdrWhiteNits, nits);
+                glow_.sdrWhiteNits = nits;
+                forceUpload_ = true;
+                if (haveFrame) invalidate(false);  // our presents bring the frame for that
             }
         }
 
