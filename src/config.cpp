@@ -42,10 +42,10 @@ float ReadFloat(const wchar_t* path, const wchar_t* key, float fallback, float l
     return end == buf ? fallback : std::clamp(v, lo, hi);
 }
 
-FILETIME LastWrite(const std::wstring& path) {
+WIN32_FILE_ATTRIBUTE_DATA Attributes(const std::wstring& path) {  // zeroed if the file doesn't exist
     WIN32_FILE_ATTRIBUTE_DATA a{};
     GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a);
-    return a.ftLastWriteTime;
+    return a;
 }
 
 }  // namespace
@@ -92,7 +92,7 @@ bool ConfigFile::Open() {
         WriteFile(f, kDefaultFile, static_cast<DWORD>(wcslen(kDefaultFile) * sizeof(wchar_t)), &written, nullptr);
         CloseHandle(f);
     }
-    lastWrite_ = LastWrite(path_);
+    lastWrite_ = Attributes(path_).ftLastWriteTime;
     watch_ = FindFirstChangeNotificationW(dir_.c_str(), FALSE,
                                           FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
     return true;
@@ -124,9 +124,10 @@ Config ConfigFile::Load() const {
 bool ConfigFile::Changed() {
     if (watch_ == INVALID_HANDLE_VALUE || WaitForSingleObject(watch_, 0) != WAIT_OBJECT_0) return false;
     FindNextChangeNotification(watch_);
-    const FILETIME t = LastWrite(path_);
-    if (CompareFileTime(&t, &lastWrite_) == 0) return false;  // some other file in the folder
-    lastWrite_ = t;
+    const WIN32_FILE_ATTRIBUTE_DATA a = Attributes(path_);
+    if (!a.nFileSizeHigh && !a.nFileSizeLow) return false;  // an editor emptied or replaced it: the write follows
+    if (CompareFileTime(&a.ftLastWriteTime, &lastWrite_) == 0) return false;  // some other file in the folder
+    lastWrite_ = a.ftLastWriteTime;
     return true;
 }
 

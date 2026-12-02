@@ -28,3 +28,4 @@
 - MSVC(VS 2022 Community)는 설치되어 있으나 PATH에 포함되어 있지 않음
   - vswhere로 탐색하지 말고, 아래 배치 파일을 실행해 환경을 설정한 같은 cmd 세션에서 빌드 명령(cl, cmake 등)을 실행
   - `"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"`
+- 작업 중 사용자가 실행한 HaloWall을 종료해도 무관함.
