@@ -33,7 +33,7 @@ struct SampleDiagStats {
 // -> glow = weighted sum of levels (1/4 res) -> composite to the wallpaper swap chain.
 class Renderer {
 public:
-    bool Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND target, const RECT& outputRect);
+    bool Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND target, const RECT& outputRect, bool hdr);
     void Shutdown();
 
     // Samples the window edges of the captured frame (which must stay acquired until this returns).
@@ -137,6 +137,7 @@ private:
     // Per slot: the latest samples were taken while the window stood still (see UploadFrame).
     bool samplesSettled_[AMBI_MAX_WINDOWS]{};
 
+    bool hdr_ = false;  // the monitor is in HDR mode
     POINT origin_{};
     UINT width_ = 0, height_ = 0;
     UINT smallWidth_ = 0, smallHeight_ = 0;  // 1/4 res: glow

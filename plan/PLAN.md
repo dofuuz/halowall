@@ -25,7 +25,7 @@ Measured (4K + 1080p): GPU upload ~0.07 ms, render ~0.10 ms; working set ~49 MB 
 ```
 main thread: tray, config.ini watch, lock / display-off notifications, monitor layout
    └─ one DisplayWorker thread per monitor (own D3D11 device on the adapter driving it)
-        DesktopCapture (DXGI Desktop Duplication) → WindowTracker → Renderer → WallpaperHost (child window + flip swap chain)
+        DesktopCapture (DXGI Desktop Duplication; FP16 scRGB in HDR mode) → WindowTracker → Renderer → WallpaperHost (child window + flip swap chain)
 
 Renderer
   upload:  edge samples   full-res frame, 128 window-aligned samples per window → samples [128 × 32 slots]
@@ -33,7 +33,7 @@ Renderer
            emit           windows as light sources, 1/8 res + 32-texel margin, front-to-back analytic coverage
            blur           GenerateMips, then a separable Gaussian (σ = 2 texels) on each of 7 levels
            glow           weighted sum of levels (B-spline upsampling), × intensity, tone compression, 1/4 res
-           composite      bilinear upscale, sRGB encode, dither → back buffer (B8G8R8A8)
+           composite      bilinear upscale, sRGB encode, dither → back buffer (B8G8R8A8; 10-bit in HDR mode)
 ```
 
 Frame loop of a worker:
@@ -58,6 +58,7 @@ Frame loop of a worker:
 
 ### Edge sampling (`edge_sample_ps`)
 - Per sample: 256 taps on a Fibonacci lattice in a box (2 × sample spacing, at least `inset`, along the edge) × (`inset` … 2·`inset` deep), each tap the linear-light average of 2×2 pixels, kept inside the window
+- HDR mode: FP16 scRGB pixels × 80 / SDR white, negatives clipped, highlights above SDR white scaled down to it; the SDR white level and the color mode are polled once a second (a mode change rebuilds the worker)
 - All tap positions are whole pixels relative to the window's top-left corner: a window that only moves reads exactly the same pixels, so dragging can't change its colors
 - While dragging, the rect queried after a frame is often a few px ahead of where DWM drew the window. Samples of a window that moved within the last 50 ms are therefore not used (colors frozen); the first frame after it settles is resampled
 
@@ -141,7 +142,9 @@ Work one item at a time: finish, verify with the user, commit, then the next.
   1. ✅ Capture: in HDR mode duplicate as FP16 scRGB, scale by 80 / SDR white, clip negatives, scale highlights above SDR white down to it. HDR on/off and SDR white are polled once a second
      - Six static solid-color windows, SDR white 240 nits: HDR samples equal the SDR ones within 0.02 of 255. User: saturation better, color holds while the SDR brightness slider moves, HDR video glows well, HDR on/off switches smoothly; glow still brighter than in SDR mode (step 2)
      - The 8-bit mapping that caused the problem, seen in one leftover frame while HDR was switched off: gray 128 → 165, red 200,40,40 → 255,16,16
-  2. Output: FP16 scRGB swap chain in HDR mode writing `pow(srgb, 2.2) × SDRwhite / 80` (SDR-monitor look); compare screenshots
+  2. ✅ Output: `composite_ps` pre-compensates for DWM's piecewise sRGB decoding (`LinearToSrgb(pow(srgb, 2.2))`) into a 10-bit sRGB swap chain, dithered by 1/255 before the curve and 1/1023 after
+     - User: closer to SDR mode with the curve; FP16 and this look about the same on screen. The first version (10-bit, dither only 1/1023) showed banding; FP16 scRGB did not
+     - Why not FP16 scRGB (the planned one): GPU memory 283 vs 202 MB and render 0.22 vs 0.11 ms, brightness slider lag, and Win+PrintScreen saves its glow 3× too bright (240 / 80). On screen both give the same light (within 0.02% over 8931 points); step 1 only gives the dim tail 1.5–3.8× too bright
   3. Saturation: HDR mode shows sRGB colors accurately, SDR mode on a wide-gamut panel stretches them; decide with the user whether to match that
 
 ### M6 settings window

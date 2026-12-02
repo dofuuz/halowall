@@ -76,7 +76,7 @@ bool DisplayWorker::Build() {
         capture_ = DesktopCapture{};
         return false;
     }
-    if (!renderer_.Init(capture_.Device(), capture_.Context(), host_.Window(), output_)) {
+    if (!renderer_.Init(capture_.Device(), capture_.Context(), host_.Window(), output_, capture_.Display().hdr)) {
         Log("[%d] build: renderer init failed", index_);
         Teardown();
         return false;

@@ -27,7 +27,7 @@ struct alignas(16) GpuParams {
     float compression;
     float scRgbScale;
     uint32_t windowCount;
-    uint32_t pad0;
+    uint32_t hdrOutput;
     float levelWeights[AMBI_MAX_LEVELS];
     uint32_t zOrder[AMBI_MAX_WINDOWS];
     float rects[AMBI_MAX_WINDOWS][4];
@@ -131,9 +131,10 @@ void SetViewport(ID3D11DeviceContext* ctx, UINT w, UINT h) {
 
 }  // namespace
 
-bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND target, const RECT& out) {
+bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND target, const RECT& out, bool hdr) {
     dev_ = device;
     ctx_ = context;
+    hdr_ = hdr;
     origin_ = {out.left, out.top};
     width_ = out.right - out.left;
     height_ = out.bottom - out.top;
@@ -157,7 +158,9 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     DXGI_SWAP_CHAIN_DESC1 sd{};
     sd.Width = width_;
     sd.Height = height_;
-    sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    // HDR: 10-bit sRGB (DWM scales it by the SDR white level). An FP16 scRGB one costs twice the memory, and comes out
+    // too bright in Win+PrintScreen screenshots (not divided by the SDR white level).
+    sd.Format = hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
     sd.SampleDesc.Count = 1;
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sd.BufferCount = 2;
@@ -319,6 +322,7 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     p.intensity = s.intensity;
     p.saturation = s.saturation;
     p.compression = s.compression;
+    p.hdrOutput = hdr_;
     p.scRgbScale = frameScRgb_ ? 80 / s.sdrWhiteNits : 0;
     memcpy(p.levelWeights, levelWeights_, sizeof levelWeights_);
     for (uint32_t i = 0; i < AMBI_MAX_WINDOWS; ++i)

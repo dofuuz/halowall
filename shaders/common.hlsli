@@ -8,7 +8,7 @@ cbuffer Params : register(b0) {
     float  compression;   // light' = light / (1 + compression * luminance)
     float  scRgbScale;    // captured frame is scRGB (HDR mode): factor that makes SDR white 1; 0 = 8-bit sRGB
     uint   windowCount;   // valid entries in zOrder
-    uint   pad0;
+    uint   hdrOutput;     // 1: HDR mode (10-bit back buffer, see composite_ps)
     float4 levelWeights[AMBI_MAX_LEVELS / 4];  // glow = sum of blurred levels times these
     uint4  zOrder[AMBI_MAX_WINDOWS / 4];       // slot indices, topmost window first
     float4 rects[AMBI_MAX_WINDOWS];     // l, t, r, b in output px; r <= l means empty slot
