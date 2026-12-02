@@ -33,6 +33,7 @@ add_executable(halowall WIN32
   src/main.cpp
   src/display_worker.cpp
   src/config.cpp
+  src/settings_window.cpp
   src/wallpaper_host.cpp
   src/window_tracker.cpp
   src/desktop_capture.cpp
@@ -43,7 +44,7 @@ add_executable(halowall WIN32
 target_include_directories(halowall PRIVATE src shaders ${SHADER_OUT} ${CMAKE_BINARY_DIR})
 target_compile_definitions(halowall PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(halowall PRIVATE /W4 /permissive- /utf-8)
-target_link_libraries(halowall PRIVATE d3d11 dxgi dwmapi shcore user32 shell32 gdi32 ole32 wtsapi32 advapi32)
+target_link_libraries(halowall PRIVATE d3d11 dxgi dwmapi shcore user32 shell32 gdi32 ole32 wtsapi32 advapi32 comctl32)
 
 # Portable zip: cmake --build <dir> --target dist  ->  dist/halowall-<version>-win64.zip (exe + README)
 set(DIST_NAME halowall-${PROJECT_VERSION}-win64)

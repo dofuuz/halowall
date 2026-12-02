@@ -20,6 +20,7 @@
 #include "config.h"
 #include "display_worker.h"
 #include "log.h"
+#include "settings_window.h"
 #include "version.h"
 
 namespace {
@@ -27,7 +28,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
-enum : UINT { kCmdToggle = 1, kCmdOpenConfig, kCmdAutostart, kCmdExit, kCmdPreset0 = 100 };
+enum : UINT { kCmdToggle = 1, kCmdSettings, kCmdOpenConfig, kCmdAutostart, kCmdExit, kCmdPreset0 = 100 };
 
 struct Preset {
     const wchar_t* label;
@@ -96,6 +97,7 @@ private:
     static LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l);
     void AddTrayIcon();
     void ShowMenu();
+    void OpenSettings();
     void SetEnabled(bool on, bool persist);
     void ApplyConfig();
     void PushState();
@@ -106,6 +108,7 @@ private:
     HPOWERNOTIFY powerNotify_ = nullptr;
     ConfigFile configFile_;
     Config config_;
+    SettingsWindow settings_;
 
     std::vector<MonitorInfo> monitors_;
     std::vector<std::unique_ptr<DisplayWorker>> workers_;
@@ -184,7 +187,15 @@ void App::SetEnabled(bool on, bool persist) {
     if (persist) {
         config_.enabled = on;
         configFile_.Set(L"enabled", on ? L"1" : L"0");
+        settings_.Sync(config_);
     }
+}
+
+void App::OpenSettings() {
+    settings_.Open(GetModuleHandleW(nullptr), configFile_, config_, [this](const Config& c) {
+        config_ = c;
+        ApplyConfig();
+    });
 }
 
 int App::Run(double maxSeconds) {
@@ -194,6 +205,7 @@ int App::Run(double maxSeconds) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) return 0;
+            if (settings_.IsOpen() && IsDialogMessageW(settings_.Window(), &msg)) continue;
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -202,6 +214,7 @@ int App::Run(double maxSeconds) {
 
         if (configFile_.Changed()) {
             config_ = configFile_.Load();
+            if (settings_.IsOpen()) config_ = settings_.FileChanged(config_);
             ApplyConfig();
             Log("config reloaded");
         }
@@ -225,6 +238,7 @@ int App::Run(double maxSeconds) {
 }
 
 void App::Shutdown() {
+    settings_.Close();
     workers_.clear();
     if (tray_) {
         Shell_NotifyIconW(NIM_DELETE, &icon_);
@@ -244,11 +258,14 @@ void App::ShowMenu() {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | (enabled_ ? MF_CHECKED : MF_UNCHECKED), kCmdToggle, L"Ambient light");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"Brightness");
+    AppendMenuW(menu, MF_STRING, kCmdSettings, L"Settings...");
     AppendMenuW(menu, MF_STRING, kCmdOpenConfig, L"Open settings file");
     AppendMenuW(menu, MF_STRING | (AutostartEnabled() ? MF_CHECKED : MF_UNCHECKED), kCmdAutostart,
                 L"Start with Windows");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdExit, L"Exit");
+
+    SetMenuDefaultItem(menu, kCmdSettings, FALSE);  // what a double-click does
 
     POINT pt;
     GetCursorPos(&pt);
@@ -259,6 +276,8 @@ void App::ShowMenu() {
 
     if (cmd == kCmdToggle) {
         SetEnabled(!enabled_, true);
+    } else if (cmd == kCmdSettings) {
+        OpenSettings();
     } else if (cmd == kCmdOpenConfig) {
         ShellExecuteW(nullptr, L"open", configFile_.Path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (cmd == kCmdAutostart) {
@@ -270,6 +289,7 @@ void App::ShowMenu() {
         configFile_.Set(L"intensity", p.value);
         config_.intensity = p.intensity;  // apply now; the file watcher reloads the same value
         ApplyConfig();
+        settings_.Sync(config_);
     }
 }
 
@@ -278,7 +298,7 @@ LRESULT CALLBACK App::TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (!app) return DefWindowProcW(h, m, w, l);
     if (m == kTrayMessage) {
         if (l == WM_RBUTTONUP) app->ShowMenu();
-        if (l == WM_LBUTTONDBLCLK) app->SetEnabled(!app->enabled_, true);
+        if (l == WM_LBUTTONDBLCLK) app->OpenSettings();
         return 0;
     }
     if (m == g_taskbarCreated) {  // Explorer restarted: tray icon and wallpaper layer are gone

@@ -15,7 +15,13 @@ struct Config {
     float smoothingMs = 150;            // edge color smoothing time constant (0 = off)
     float fadeMs = 200;                 // fade a window's glow in/out when it appears/disappears (0 = off)
     std::vector<std::wstring> exclude;  // process names that never glow, e.g. L"obs64.exe"
+
+    bool operator==(const Config&) const = default;
 };
+
+// Comma-separated list <-> process names.
+std::vector<std::wstring> ParseExclude(const wchar_t* text);
+std::wstring FormatExclude(const std::vector<std::wstring>& names);
 
 // %APPDATA%\HaloWall\config.ini, created with defaults and watched for edits.
 class ConfigFile {
@@ -28,7 +34,7 @@ public:
     bool Open();
     Config Load() const;
     bool Changed();  // true once per modification of the file
-    void Set(const wchar_t* key, const wchar_t* value);
+    bool Set(const wchar_t* key, const wchar_t* value);
     HANDLE WaitHandle() const { return watch_; }  // signaled on changes in the config folder
     const std::wstring& Path() const { return path_; }
 

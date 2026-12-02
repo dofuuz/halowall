@@ -12,7 +12,7 @@ A desktop wallpaper for Windows that makes the area around each window glow in t
 
 1. Draw as the wallpaper: behind the desktop icons, glow hidden under windows (no occlusion handling needed)
 2. Follow window moves, resizes and z-order within 1–2 frames; smooth content-color changes
-3. Tray: on/off, brightness presets, open settings file, start with Windows, exit
+3. Tray: settings window, on/off, brightness presets, open settings file, start with Windows, exit
 4. Recover from Explorer restarts, display changes and device loss
 
 Resource targets (always running): GPU < 1 ms/frame at 4K, CPU < 1% (0 when idle), memory < 50 MB, **0 fps while the screen is static**.
@@ -77,6 +77,11 @@ Frame loop of a worker:
 - Output: DWM decodes our sRGB back buffer with the piecewise sRGB curve, an SDR monitor shows it with ~2.2 gamma, so the dim tail looked lifted. `composite_ps` writes `LinearToSrgb(pow(srgb, 2.2))` to a 10-bit sRGB swap chain, dithered by 1/255 before the curve and 1/1023 after
 - Saturation is not adjusted: in HDR mode the glow and the windows look alike (user); how SDR mode may stretch colors on a wide-gamut panel is not reproduced
 
+### Settings window (`settings_window`)
+- Modeless Win32 dialog (English, comctl32 v6, one page with groups), opened from the tray menu or by a double-click. Covers every config key
+- Edits are previewed in memory; OK/Apply write only the keys that changed, Cancel restores. A slider changes only its own key, so file values outside its range or grid survive
+- File edits while it is open are merged: keys that changed in the file win, other unsaved edits stay. Tray commands update it too. "Defaults" leaves on/off and `exclude`
+
 ### Pause, recovery, multi-monitor
 - Windows and taskbars cover ≥ 99.5% of a monitor → release that monitor's duplication; re-check the layout at 4 Hz
 - Locked session, display off, or turned off → release capture
@@ -123,6 +128,7 @@ src/desktop_capture.*         # Desktop Duplication, D3D11 device, display (HDR)
 src/window_tracker.*          # window enumeration, slots, ghosts, exclusion, desktop-covered test
 src/renderer.*                # D3D11 pipeline, level-weight fit, GPU probe, GPU timers
 src/wallpaper_host.*          # wallpaper-layer child window
+src/settings_window.*         # settings dialog (template in res/app.rc.in, IDs in src/resource.h)
 src/config.*                  # INI read, defaults, change watch
 tools/make_icon.py            # renders res/app.ico (Pillow + NumPy)
 ```
@@ -136,12 +142,9 @@ tools/make_icon.py            # renders res/app.ico (Pillow + NumPy)
 | M0 spikes, M1 MVP, M2 quality, M2.5 bloom, M3 multi-monitor, M3.5 drag flicker | ✅ done |
 | M4 distribution (static CRT, icon, portable zip 0.1.0) | 🔶 awaiting a run on another PC (this PC has no Windows Sandbox) |
 | M5 behaviour fixes: fade, Window Peek, HDR | ✅ done |
-| M6 product: name ✅ (HaloWall), settings window | 🔶 settings window next |
+| M6 product: name (HaloWall), settings window | ✅ done |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
-
-### M6 settings window (next)
-- Native Win32 dialog in English (trackbars, combo boxes, edit for `exclude`; comctl32 v6), opened from the tray. Changes apply live through the existing hot reload; OK/Apply saves, Cancel restores. Covers every config key
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design

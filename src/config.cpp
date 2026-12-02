@@ -50,6 +50,27 @@ FILETIME LastWrite(const std::wstring& path) {
 
 }  // namespace
 
+std::vector<std::wstring> ParseExclude(const wchar_t* text) {
+    std::vector<std::wstring> names;
+    std::wstring name;
+    for (const wchar_t* s = text;; ++s) {
+        if (*s == L',' || *s == 0) {
+            const auto first = name.find_first_not_of(L" \t");
+            if (first != std::wstring::npos) names.push_back(name.substr(first, name.find_last_not_of(L" \t") - first + 1));
+            name.clear();
+            if (*s == 0) return names;
+        } else {
+            name += *s;
+        }
+    }
+}
+
+std::wstring FormatExclude(const std::vector<std::wstring>& names) {
+    std::wstring text;
+    for (const std::wstring& n : names) text += (text.empty() ? L"" : L", ") + n;
+    return text;
+}
+
 ConfigFile::~ConfigFile() {
     if (watch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(watch_);
 }
@@ -96,17 +117,7 @@ Config ConfigFile::Load() const {
     c.expFalloff = _wcsicmp(buf, L"exp") == 0;
 
     GetPrivateProfileStringW(kSection, L"exclude", L"", buf, 1024, p);
-    std::wstring name;
-    for (const wchar_t* s = buf;; ++s) {
-        if (*s == L',' || *s == 0) {
-            const auto first = name.find_first_not_of(L" \t");
-            if (first != std::wstring::npos) c.exclude.push_back(name.substr(first, name.find_last_not_of(L" \t") - first + 1));
-            name.clear();
-            if (*s == 0) break;
-        } else {
-            name += *s;
-        }
-    }
+    c.exclude = ParseExclude(buf);
     return c;
 }
 
@@ -119,6 +130,6 @@ bool ConfigFile::Changed() {
     return true;
 }
 
-void ConfigFile::Set(const wchar_t* key, const wchar_t* value) {
-    if (!path_.empty()) WritePrivateProfileStringW(kSection, key, value, path_.c_str());
+bool ConfigFile::Set(const wchar_t* key, const wchar_t* value) {
+    return !path_.empty() && WritePrivateProfileStringW(kSection, key, value, path_.c_str());
 }

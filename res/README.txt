@@ -15,16 +15,19 @@ Running
 -------
 1. Put halowall.exe in any folder and run it. Nothing is installed.
 2. A tray icon appears (look in the hidden icons area if you don't see it).
-   - Right-click: turn the light on/off, brightness, open the settings file,
-     start with Windows, exit.
-   - Double-click: turn the light on/off.
+   - Right-click: settings, turn the light on/off, brightness, open the
+     settings file, start with Windows, exit.
+   - Double-click: open the settings window.
    Your normal wallpaper comes back as soon as the app exits.
 
 Settings
 --------
-The settings file is %APPDATA%\HaloWall\config.ini. It is created with
-defaults on the first run and applied as soon as you save it (tray menu ->
-Open settings file). Each setting is explained in the file.
+Tray menu -> Settings... (or a double-click on the icon). Changes show at once;
+OK or Apply saves them, Cancel takes them back.
+
+They are kept in %APPDATA%\HaloWall\config.ini, which is created with defaults
+on the first run and can also be edited directly (tray menu -> Open settings
+file); it is applied as soon as you save it. Each setting is explained there.
 
 Notes
 -----
