@@ -13,10 +13,7 @@ struct WindowSlot {
     bool fresh = false;   // newly assigned: edge colors must not be blended with the slot's old contents
     ULONGLONG movedAt = 0;  // GetTickCount64() of the last move or resize (0 = never)
     bool gone = false;      // closed/minimized/hidden: kept as a ghost (last rect, frozen colors) while it fades out
-    bool seeThrough = false;  // shows our own glow through it (e.g. Window Peek): treated as hidden
-    float presence = 0;     // 0..1, animated toward Visible() ? 1 : 0 (fade in/out)
-
-    bool Visible() const { return hwnd && !gone && !seeThrough; }
+    float presence = 0;     // 0..1, animated toward 1 while shown, 0 while gone (fade in/out)
 };
 
 // Visible top-level windows, each pinned to a stable slot (= edge atlas row) for as long as it lives.
@@ -29,7 +26,7 @@ public:
     bool Update(const RECT& area);
     void MarkRendered();  // clears fresh
     const Slots& Get() const { return slots_; }
-    Slots& GetMutable() { return slots_; }  // presence and see-through state
+    Slots& GetMutable() { return slots_; }  // presence
     void ReleaseFaded();
     int Count() const;  // windows that are not ghosts
 

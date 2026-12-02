@@ -58,7 +58,7 @@ private:
     bool desktopHidden_ = false; // windows cover the whole monitor: capture is stopped
     bool forceUpload_ = true;    // treat the next frame as changed
     bool restyle_ = false;       // settings changed: re-render even without a new frame
-    bool seeThroughCandidate_[AMBI_MAX_WINDOWS]{};  // see-through decisions while not applied (logged only)
+    bool peek_ = false;          // Window Peek running (or just ended): colors frozen, glow faded with peek=fade
 
     std::thread thread_;  // last: starts once everything above is initialized
 };

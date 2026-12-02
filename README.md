@@ -15,7 +15,7 @@ A Windows desktop wallpaper that makes the area around each window glow in that 
 | M3 Expansion (multi-monitor, start with Windows) | ✅ done — [PLAN §5.4.2](plan/PLAN.md) |
 | M3.5 Drag flicker (window-aligned edge sampling) | ✅ done — [PLAN §8.2](plan/PLAN.md) |
 | M4 Distribution (static CRT, icon, portable zip 0.1.0) | 🔶 implemented, awaiting a run on another PC — [PLAN §8.3](plan/PLAN.md) |
-| M5 Behaviour fixes (fade on show/hide, Window Peek, HDR) | 🔶 fade done; Window Peek under investigation; HDR planned — [PLAN §8.5](plan/PLAN.md) |
+| M5 Behaviour fixes (fade on show/hide, Window Peek, HDR) | 🔶 fade and Window Peek done; HDR planned — [PLAN §8.5](plan/PLAN.md) |
 
 Settings: `%APPDATA%\HaloWall\config.ini` (tray → Open settings file; saved changes apply immediately)
 

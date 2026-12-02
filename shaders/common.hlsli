@@ -26,17 +26,6 @@ float3 LinearToSrgb(float3 c) {
 
 static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
 
-// Interleaved gradient noise (Jimenez 2014).
-float Noise(float2 p) {
-    return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
-}
-
-// What composite_ps writes at output pixel center `pc` (before 8-bit rounding): the glow upscaled, sRGB-encoded
-// and dithered. The edge pass recomputes it to recognize our own pixels in the capture.
-float3 CompositeValue(Texture2D<float4> glow, float2 pc) {
-    return LinearToSrgb(glow.SampleLevel(linearClamp, pc / screenSize, 0).rgb) + (Noise(pc) - 0.5) / 255.0;
-}
-
 struct VsOut {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0;

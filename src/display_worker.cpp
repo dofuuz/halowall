@@ -135,6 +135,8 @@ void DisplayWorker::Run() {
     bool probeWanted = false;  // window content may have changed; ask the GPU
     bool resampleAfterMove = false;  // a window moved: sample the first frame after it has settled
     auto lastMove = start;
+    auto lastPeek = start;     // LivePreview window last seen
+    constexpr auto kPeekHold = std::chrono::milliseconds(500);  // measured gaps between thumbnails: 0.3-0.4 s
     unsigned content = 0, uploads = 0, probes = 0, probeHits = 0, renders = 0;
     std::vector<RECT> dirty;
 
@@ -144,6 +146,28 @@ void DisplayWorker::Run() {
         pending = true;
         const double ms = 5.0 * config_.smoothingMs + (moved ? glow_.settleMs + 2 * 1000.0 / config_.fps : 0);
         settleUntil = std::max(settleUntil, Clock::now() + std::chrono::duration_cast<Clock::duration>(Ms(ms)));
+    };
+
+    // Renders and presents the glow. Fades windows in and out (shown/hidden, Window Peek) by at most one frame's
+    // worth of time per render, so a change after a long idle still fades; stays pending until every fade is done.
+    auto renderGlow = [&](Clock::time_point t, Ms interval) {
+        const double stepMs = std::min(Ms(t - lastRender).count(), interval.count());
+        const float step = config_.fadeMs > 0 ? static_cast<float>(stepMs / config_.fadeMs) : 1.0f;
+        bool fading = false;
+        for (WindowSlot& s : tracker_.GetMutable()) {
+            if (!s.hwnd) continue;
+            const float target = s.gone || (peek_ && config_.peekFade) ? 0.0f : 1.0f;
+            s.presence = s.presence < target ? std::min(target, s.presence + step) : std::max(target, s.presence - step);
+            fading |= s.presence != target;
+        }
+        renderer_.Render(tracker_.Get(), glow_);
+        const HRESULT hr = renderer_.Present();
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) rebuild_ = true;
+        tracker_.MarkRendered();
+        tracker_.ReleaseFaded();
+        lastRender = t;
+        pending = fading;
+        ++renders;
     };
 
     while (!stop_) {
@@ -196,11 +220,36 @@ void DisplayWorker::Run() {
             continue;
         }
 
+        // Window Peek: while it runs, DWM owns a hidden window of class LivePreview (no API reports it). The other
+        // windows turn to glass, so their samples would show our own glow and feed it back into itself. All colors
+        // are frozen, and with peek=fade the glow fades out. Peek stays on for a moment after the window goes:
+        // it is recreated when the cursor moves to another thumbnail, and DWM is still animating the windows back.
+        // The colors thaw only with the first upload after that, so no glass sample reaches the glow.
+        const bool peekNow = FindWindowW(L"LivePreview", nullptr) != nullptr;
+        if (peekNow) lastPeek = now;
+        if (const bool peek = peekNow || (peek_ && now - lastPeek < kPeekHold); peek != peek_) {
+            peek_ = peek;
+            Log("[%d] Window Peek %s", index_, peek ? "on" : "off");
+            if (peek)
+                glow_.freezeColors = true;
+            else
+                forceUpload_ = true;  // fresh samples, then the colors thaw
+            invalidate(false);  // render the fade
+        }
+
         // Nothing of this monitor's desktop visible (maximized/fullscreen apps): capture stays off; just watch the windows.
+        // Fades still render from the samples we have: a Peek turns the covering windows to glass, so peek=fade
+        // must fade the glow out here too.
         if (desktopHidden_) {
             tracker_.Update(output_);
             if (!tracker_.DesktopVisible(output_)) {
-                Wait(250);
+                if (haveFrame && pending) {
+                    const Ms interval(1000.0 / config_.fps);
+                    if (now - lastRender >= interval) renderGlow(now, interval);
+                    Wait(pending ? static_cast<DWORD>(std::ceil(interval.count())) : 250);
+                } else {
+                    Wait(250);
+                }
                 continue;
             }
             desktopHidden_ = false;
@@ -254,6 +303,7 @@ void DisplayWorker::Run() {
                 renderer_.UploadFrame(capture_.Frame(), tracker_.Get(), glow_);
                 haveFrame = true;
                 forceUpload_ = false;
+                if (!peek_) glow_.freezeColors = false;  // after a Peek: these samples are clean again
                 invalidate(moved);
                 ++uploads;
             } else if (DirtyTouchesWindows(dirty, tracker_.Get())) {
@@ -266,42 +316,6 @@ void DisplayWorker::Run() {
             forceUpload_ = true;  // lost (mode change, secure desktop); recreated next iteration
         }
         capture_.Release();
-
-        // Windows that show our own glow through them (Window Peek, fully transparent windows) are treated as
-        // hidden; otherwise their samples would feed our glow back into itself and drift to primary colors.
-        if (const auto scores = renderer_.PollSeeThrough()) {
-            if (LogEnabled()) {  // debug (M5-1): every readback, per live window
-                char line[1024];
-                int n = snprintf(line, sizeof line, "[%d] st age=%ums:", index_, scores->glowAgeMs);
-                for (int i = 0; i < AMBI_MAX_WINDOWS && n < 900; ++i) {
-                    const WindowSlot& s = tracker_.Get()[i];
-                    if (!s.hwnd || s.gone || s.hwnd != scores->hwnds[i]) continue;
-                    char cls[32]{};
-                    GetClassNameA(s.hwnd, cls, 24);
-                    n += snprintf(line + n, sizeof line - n, " %s=%.2f", cls, scores->score[i]);
-                }
-                Log("%s", line);
-            }
-            constexpr float kEnter = 0.5f, kLeave = 0.7f;  // share of pixels that are not exactly our output (measured: own content 0.87-1, Peek 0-0.4)
-            for (int i = 0; i < AMBI_MAX_WINDOWS; ++i) {
-                WindowSlot& s = tracker_.GetMutable()[i];
-                const float score = scores->score[i];
-                if (!s.hwnd || s.gone || s.hwnd != scores->hwnds[i] || score < 0) continue;
-                // Not applied yet (M5-1, PLAN 8.5): the decision toggles for some windows; only logged for now.
-                constexpr bool kApply = false;
-                bool& state = kApply ? s.seeThrough : seeThroughCandidate_[i];
-                const bool seeThrough = state ? score < kLeave : score < kEnter;
-                if (seeThrough == state) continue;
-                state = seeThrough;
-                if (kApply) invalidate(false);
-                if (LogEnabled()) {
-                    wchar_t cls[48]{};
-                    GetClassNameW(s.hwnd, cls, 48);
-                    Log("[%d] see-through %s%s (score %.3f): %ls", index_, kApply ? "" : "(not applied) ",
-                        seeThrough ? "on" : "off", score, cls);
-                }
-            }
-        }
 
         if (const auto changed = renderer_.PollProbe()) {
             ++probes;
@@ -316,27 +330,7 @@ void DisplayWorker::Run() {
         }
 
         now = Clock::now();
-        if (haveFrame && (pending || now < settleUntil) && now - lastRender >= interval) {
-            // Fade windows in and out (shown/hidden/see-through); at most one frame's worth of time per render,
-            // so a change after a long idle still fades.
-            const double stepMs = std::min(Ms(now - lastRender).count(), interval.count());
-            const float step = config_.fadeMs > 0 ? static_cast<float>(stepMs / config_.fadeMs) : 1.0f;
-            bool fading = false;
-            for (WindowSlot& s : tracker_.GetMutable()) {
-                if (!s.hwnd) continue;
-                const float target = s.Visible() ? 1.0f : 0.0f;
-                s.presence = s.presence < target ? std::min(target, s.presence + step) : std::max(target, s.presence - step);
-                fading |= s.presence != target;
-            }
-            renderer_.Render(tracker_.Get(), glow_);
-            const HRESULT hr = renderer_.Present();
-            if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) rebuild_ = true;
-            tracker_.MarkRendered();
-            tracker_.ReleaseFaded();
-            lastRender = now;
-            pending = fading;  // keep rendering until every fade is done
-            ++renders;
-        }
+        if (haveFrame && (pending || now < settleUntil) && now - lastRender >= interval) renderGlow(now, interval);
 
         if (LogEnabled() && now - lastStats >= std::chrono::seconds(2)) {
             const GpuTimeStats up = renderer_.TakeUploadTimes();
@@ -348,14 +342,6 @@ void DisplayWorker::Run() {
             if (sd.movedPairs)
                 Log("[%d] samples: moved %u (changed %u, max diff %.1f) | still %u (changed %u)", index_, sd.movedPairs,
                     sd.movedChanged, sd.movedMaxDiff, sd.stillPairs, sd.stillChanged);
-            for (const SeeThroughStat& st : sd.seeThrough) {
-                if (!st.hwnd || st.minScore >= 0.35f) continue;  // only windows that came close to see-through
-                wchar_t cls[48]{}, title[48]{};
-                GetClassNameW(st.hwnd, cls, 48);
-                GetWindowTextW(st.hwnd, title, 48);
-                Log("[%d]   see-through %.3f..%.3f (known >= %u) %ls \"%ls\"", index_, st.minScore, st.maxScore,
-                    st.minKnown, cls, title);
-            }
             PROCESS_MEMORY_COUNTERS_EX mem{};
             GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem), sizeof mem);
             Log("[%d] 2s: content=%u uploads=%u probes=%u hits=%u renders=%u windows=%d | gpu upload %.3f/%.3f "
