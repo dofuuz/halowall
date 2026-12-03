@@ -162,6 +162,9 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
         return false;
 
+    // Renders are paced by the caller; a longer queue would only add latency.
+    if (ComPtr<IDXGIDevice1> device1; SUCCEEDED(dev_.As(&device1))) device1->SetMaximumFrameLatency(1);
+
     DXGI_SWAP_CHAIN_DESC1 sd{};
     outWidth_ = (width_ + kOutputDiv - 1) / kOutputDiv;
     outHeight_ = (height_ + kOutputDiv - 1) / kOutputDiv;

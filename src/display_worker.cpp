@@ -15,9 +15,13 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using Ms = std::chrono::duration<double, std::milli>;
 
-// Slow GPUs only: while the desktop keeps changing, frames are captured and edges sampled at most this often: every captured frame
-// costs the GPU a lot, and the color smoothing hides the steps. Windows are still followed at the render rate.
-constexpr auto kSampleInterval = std::chrono::milliseconds(50);
+// While the desktop keeps changing, frames are captured and edges sampled at most at the render rate. Slow GPUs: at most
+// this often, since every captured frame costs the GPU a lot and the color smoothing hides the steps. Windows are still
+// followed at the render rate.
+constexpr auto kSlowSampleInterval = std::chrono::milliseconds(50);
+
+// A render may start this much before it is due, rather than miss the frame that woke us.
+constexpr auto kEarly = std::chrono::milliseconds(2);
 
 // Our own wallpaper shows up in the capture too; only changes in the bands where window edges are sampled matter
 // (edge_sample_ps: up to 2 * inset deep).
@@ -137,9 +141,6 @@ void DisplayWorker::ApplyConfig() {
     glow_.saturation = config_.saturation;
     glow_.compression = config_.compression;
     glow_.expFalloff = config_.expFalloff;
-    const double frameMs = 1000.0 / config_.fps;
-    glow_.emaAlpha =
-        config_.smoothingMs > 0 ? static_cast<float>(1.0 - std::exp(-frameMs / config_.smoothingMs)) : 1.0f;
     tracker_.SetExclude(config_.exclude);
     restyle_ = true;
     forceUpload_ = true;  // edge samples depend on settings (inset), and are only taken from new frames
@@ -148,6 +149,7 @@ void DisplayWorker::ApplyConfig() {
 void DisplayWorker::Run() {
     const auto start = Clock::now();
     auto lastRender = start - std::chrono::seconds(1);
+    auto nextRender = start;   // when the next render is due, if one is needed
     auto settleUntil = start;
     auto lastStats = start;
     auto nextBuild = start;
@@ -157,7 +159,7 @@ void DisplayWorker::Run() {
     bool probeWanted = false;  // window content may have changed; ask the GPU
     bool resampleAfterMove = false;  // a window moved: sample the first frame after it has settled
     auto lastMove = start;
-    auto lastSample = start - kSampleInterval;  // last frame captured
+    auto lastSample = start - std::chrono::seconds(1);  // last frame captured
     auto lastTrack = start;
     bool wasSlow = false;
     auto lastPeek = start;     // LivePreview window last seen
@@ -291,26 +293,29 @@ void DisplayWorker::Run() {
         if (renderer_.ProbePending()) {
             timeout = 1;
         } else if (haveFrame && (pending || now < settleUntil)) {
-            // Convert to Ms explicitly: the clock's duration counts in ns.
-            const double left = Ms(interval - (now - lastRender)).count();
+            const double left = Ms(nextRender - now).count();
             timeout = left > 0 ? static_cast<UINT>(std::ceil(left)) : 0;
         }
 
         // Between two captured frames only follow the windows.
-        const auto untilSample = Ms(lastSample + kSampleInterval - Clock::now()).count();
         const bool slow = renderer_.SlowGpu();
-        if (slow != wasSlow) Log("[%d] GPU %s: edge sampling %s", index_, slow ? "slow" : "fast", slow ? "limited" : "at every frame");
+        if (slow != wasSlow) Log("[%d] GPU %s: edge sampling %s", index_, slow ? "slow" : "fast", slow ? "limited" : "at the render rate");
         wasSlow = slow;
-        const bool skipCapture = slow && untilSample > 0 && haveFrame && !forceUpload_;
+        const Ms sampleInterval = slow ? Ms(kSlowSampleInterval) : interval - Ms(kEarly);
+        const double untilSample = (sampleInterval - Ms(now - lastSample)).count();
+        const bool skipCapture = untilSample > 0 && haveFrame && !forceUpload_;
         bool captured = false, moved = false;
+        // Right before a render, so that the glow is drawn with the latest window positions.
+        const auto trackDue = haveFrame && (pending || now < settleUntil)
+                                  ? nextRender
+                                  : lastTrack + std::chrono::duration_cast<Clock::duration>(interval);
         if (skipCapture) {
-            const double untilTrack = Ms(interval - (Clock::now() - lastTrack)).count();
-            WaitPrecise(std::min({static_cast<double>(timeout), untilSample, std::max(untilTrack, 0.0)}));
+            WaitPrecise(std::min({renderer_.ProbePending() ? 1.0 : 100.0, untilSample, Ms(trackDue - now).count()}));
         } else {
             captured = capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content;
             if (captured) lastSample = Clock::now();
         }
-        if (captured || (skipCapture && Clock::now() - lastTrack >= interval)) {
+        if (captured || (skipCapture && Clock::now() >= trackDue - kEarly)) {
             lastTrack = Clock::now();
             moved = tracker_.Update(output_);
             if (moved) {
@@ -360,10 +365,17 @@ void DisplayWorker::Run() {
         }
 
         now = Clock::now();
-        if (haveFrame && (pending || now < settleUntil) && now - lastRender >= interval) {
-            // Fade windows in and out (shown/hidden); at most one frame's worth of time per render, so a change
-            // after a long idle still fades.
-            const double stepMs = std::min(Ms(now - lastRender).count(), interval.count());
+        if (haveFrame && (pending || now < settleUntil) && now >= nextRender - kEarly) {
+            // Due times keep their own grid, so wakeups that come late (or just miss a frame) don't lower the rate.
+            // Too far behind (idle until now, or a slow GPU): start over.
+            nextRender += std::chrono::duration_cast<Clock::duration>(interval);
+            if (nextRender < now) nextRender = now + std::chrono::duration_cast<Clock::duration>(interval);
+            // Time this render advances colors and fades by. After an idle time one frame's worth, so a change then
+            // is still smooth.
+            const double sinceLast = Ms(now - lastRender).count();
+            const double stepMs = sinceLast > std::max(100.0, 2 * interval.count()) ? interval.count() : sinceLast;
+            glow_.emaAlpha =
+                config_.smoothingMs > 0 ? static_cast<float>(1.0 - std::exp(-stepMs / config_.smoothingMs)) : 1.0f;
             const float step = config_.fadeMs > 0 ? static_cast<float>(stepMs / config_.fadeMs) : 1.0f;
             bool fading = false;
             for (WindowSlot& s : tracker_.GetMutable()) {

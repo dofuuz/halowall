@@ -31,16 +31,21 @@ Renderer
   upload:  edge samples   full-res frame, 128 window-aligned samples per window → samples [128 × 32 slots]
   render:  EMA            samples → atlas (per-slot blend: fresh 1, frozen 0, otherwise smoothing_ms)
            emit           windows as light sources, 1/8 res + 32-texel margin, front-to-back analytic coverage
-           blur           GenerateMips, then a separable Gaussian (σ = 2 texels) on each of 7 levels
+           blur           GenerateMips, then a separable Gaussian (σ = 2 texels) on each level the weights use
            glow           weighted sum of levels (B-spline upsampling), × intensity, tone compression, 1/4 res
-           composite      bilinear upscale, sRGB encode, dither → back buffer (B8G8R8A8; 10-bit in HDR mode)
+           composite      bilinear upscale, sRGB encode, dither → back buffer at 1/2 res (B8G8R8A8; 10-bit in HDR mode), scaled up by DWM
 ```
 
 Frame loop of a worker:
-1. Wait in `AcquireNextFrame`. Windows are enumerated only when a frame arrives (no WinEvent hooks or polling)
-2. Window set or rects changed → upload and render
-3. Dirty rects touch a window → upload and run a GPU probe (edge samples vs. those behind the last glow, 2/255 threshold, counted by an occlusion query, no readback). Our own wallpaper is part of the capture, so dirty rects alone would feed back into themselves
-4. After a change keep rendering at `fps` for 5 × `smoothing_ms` (plus the settle time after moves), then stop
+1. Wait in `AcquireNextFrame`, at most at the render rate (slow GPUs: every 50 ms; slow = most renders take over 1 ms of
+   GPU time). In between a high-resolution timer wakes the worker right before each render to enumerate the windows (no
+   WinEvent hooks). Frames are held until the next acquire
+2. Window set or rects changed → render; sampled at the next captured frame (at once for a new window, dark until then)
+3. Dirty rects touch the sampled band of a window edge → upload and run a GPU probe (edge samples vs. those behind the
+   last glow, 2/255 threshold, counted by an occlusion query, no readback). Our own wallpaper is part of the capture, so
+   dirty rects alone would feed back into themselves
+4. After a change keep rendering at `fps` (due times on their own grid; colors and fades follow elapsed time) for
+   5 × `smoothing_ms` (plus the settle time after moves), then stop
 
 ---
 
@@ -144,7 +149,7 @@ tools/make_icon.py            # renders res/app.ico (Pillow + NumPy)
 | M5 behaviour fixes: fade, Window Peek, HDR | ✅ done |
 | M6 product: name (HaloWall), settings window | ✅ done |
 | M7 release: CI/CD, signing, Microsoft Store | 🔶 public under MIT, CI done; release workflow next |
-| M8 low-end GPUs (Intel N100) | 🔶 baseline measured 2026-12-03; see below |
+| M8 low-end GPUs (Intel N100) | ✅ done 2026-12-03; see below |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 
@@ -186,16 +191,48 @@ Partial presents (experiment, 2026-12-03; `FLIP_SEQUENTIAL` + `Present1`; the ch
 - Blur runs on all 7 levels, though the fit gives weight 0 to most (R = 210: levels 4 and 5 only). Skipping those:
   render ~4.5-5 → ~3.7 ms, with 1/2 res ~1.8 ms (one skip-only drag GPU % reading, 53%, is an unexplained outlier)
 
+Steps 2-4. One 6 s run each, drag / color:
+
+| Build | HaloWall fps | DWM fps | GPU total | GPU HaloWall | GPU DWM | center scene: GPU total |
+|---|---|---|---|---|---|---|
+| before | 34 / 37 | 43 / 41 | 84 / 91% | 17 / 18% | 66 / 68% | 18% |
+| 2 | 40 / 39 | 45 / 41 | 89 / 91% | 17 / 16% | 72 / 70% | 18% |
+| 2+3 | 38 / 39 | 43 / 40 | 79 / 80% | 9 / 9% | 70 / 67% | 18% |
+| 2+4 | 43 / 40 | 47 / 43 | 89 / 89% | 18 / 16% | 71 / 68% | 6% |
+| 2+3+4 | 51 / 49 | 55 / 50 | 89 / 86% | 11 / 10% | 78 / 71% | 6% |
+
+- Static picture against "before" (screenshots, icons and taskbar left out): 2 and 4 identical, 3 differs by at most 2/255
+- 4 samples at ~16 Hz (50 ms rounded up to frames). Waits use a high-resolution timer. A new window is sampled at once
+  and stays dark until then
+- User decision: 1/2 res on every PC; 50 ms sampling limit only on slow GPUs, others at most at the render rate. Slow = most renders take over 1 ms of GPU time
+  (30 votes, measured all the time). N100: detected, 51-52 / 47-49 fps; RTX 5070 Ti 4K: 0.05 ms, not limited. The edge-band
+  test stays on everywhere
+- The GPU total stays high because more frames are drawn; only partial presents or a lower rate would change that
+
+Frame pacing (step 6): due times on their own grid (2 ms tolerance), smoothing and fades by
+elapsed time, frame latency 1, windows tracked right before a render. With 2+3, mean of 3 runs, drag / color
+(nominal limits; N100 counts come from the log variant, which is slower):
+
+| PC | Sampling | HaloWall fps | DWM fps | GPU total | GPU HaloWall | uploads/s |
+|---|---|---|---|---|---|---|
+| N100 | not limited | 43 / 40 | 46 / 41 | 82 / 81% | 10 / 9% | 28 |
+| N100 | 30 ms | 45 / 40 | 48 / 41 | 84 / 81% | 10 / 9% | 25 |
+| N100 | 50 ms | 53 / 52 | 54 / 53 | 90 / 88% | 11 / 11% | 14 |
+| RTX 5070 Ti 4K 120 Hz | not limited | 60 / 60 | - | 9.5 / 11.3% | 2.3 / 2.3% | ~120 |
+| RTX 5070 Ti 4K 120 Hz | 30 ms | 60 / 60 | - | 8.0 / 9.9% | 1.1 / 1.2% | ~30 |
+| RTX 5070 Ti 4K 120 Hz | 50 ms | 60 / 60 | - | 8.1 / 9.8% | 0.9 / 1.0% | ~17 |
+
+Before the pacing change the RTX PC reached 49-50 fps (57 with the limit, whose waits were precise).
+
+Final build (2 runs): N100 52 / 52 fps (DWM 53 / 53, total 88 / 88%), detected as slow; RTX 60 / 60 fps, HaloWall 1.7 / 1.9%.
+A fixed 60 Hz cap changes nothing on the N100 (it never gets there).
+
 Steps (one at a time, measured on the N100):
-1. ~~Experiment: partial presents~~ (done, above)
-2. Skip blur levels with weight 0 (same picture)
-3. 1/2 res swap chain (check the dither grain by eye)
-4. Sample edges at 20 Hz while rendering; skip dirty rects that don't touch the sampled edge band
-5. Partial presents: per-window change detection, near region every frame and the whole screen at a lower rate, final
-   full present when settling; check for seams by eye
-6. Frame pacing below the `fps` setting; smoothing by elapsed time (`emaAlpha` assumes the configured rate, so colors
-   lag and may stop short of converging when frames are late); 30 fps when only colors change
-7. If still short: lower the rate automatically on slow GPUs
+1. ~~Experiment: partial presents~~, 2. ~~skip zero-weight levels~~, 3. ~~1/2 res swap chain~~, 4. ~~sampling limit~~,
+   6. ~~frame pacing, smoothing by elapsed time~~ (done, above)
+Not done (user decision, 2026-12-03; the N100 at ~52 fps is good enough):
+- Partial presents: per-window change detection, near region every frame and the whole screen at a lower rate (seam risk)
+- 30 fps when only colors change; lowering the rate automatically on slow GPUs
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design
