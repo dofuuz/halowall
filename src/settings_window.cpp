@@ -56,7 +56,28 @@ void SettingsWindow::Open(HINSTANCE inst, ConfigFile& file, const Config& curren
         if (!hwnd_) return;
     }
     ShowWindow(hwnd_, SW_SHOWNORMAL);
-    SetForegroundWindow(hwnd_);
+    SetForegroundWindow(GetLastActivePopup(hwnd_));  // the message box, if one is open
+}
+
+bool SettingsWindow::AskClose() {
+    if (!hwnd_) return true;
+    const bool asking = !IsWindowEnabled(hwnd_);  // a message box is open
+    if (asking || draft_ != initial_) {
+        ShowWindow(hwnd_, SW_SHOWNORMAL);
+        SetForegroundWindow(GetLastActivePopup(hwnd_));
+        if (asking) return false;
+        const int answer = MessageBoxW(hwnd_, L"Apply the changes before closing?", L"HaloWall Settings",
+                                       MB_YESNOCANCEL | MB_ICONQUESTION);
+        if (answer == IDYES) {
+            if (!Save()) return false;
+        } else if (answer == IDNO) {
+            preview_(initial_);
+        } else {
+            return false;
+        }
+    }
+    Close();
+    return true;
 }
 
 void SettingsWindow::Close() {
@@ -100,6 +121,9 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
         return TRUE;
     case WM_HSCROLL:
         if (l) SliderMoved(reinterpret_cast<HWND>(l));
+        return TRUE;
+    case WM_CLOSE:  // close button, Alt+F4
+        AskClose();
         return TRUE;
     case WM_NCDESTROY:
         hwnd_ = nullptr;
@@ -150,7 +174,7 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
     case IDOK:
         if (Save()) DestroyWindow(hwnd_);
         break;
-    case IDCANCEL:  // also Esc and the close button
+    case IDCANCEL:  // also Esc
         if (draft_ != initial_) preview_(initial_);
         DestroyWindow(hwnd_);
         break;

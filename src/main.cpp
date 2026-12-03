@@ -283,7 +283,7 @@ void App::ShowMenu() {
     } else if (cmd == kCmdAutostart) {
         SetAutostart(!AutostartEnabled());
     } else if (cmd == kCmdExit) {
-        PostQuitMessage(0);
+        if (settings_.AskClose()) PostQuitMessage(0);
     } else if (cmd >= kCmdPreset0 && cmd < kCmdPreset0 + std::size(kPresets)) {
         const Preset& p = kPresets[cmd - kCmdPreset0];
         configFile_.Set(L"intensity", p.value);

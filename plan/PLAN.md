@@ -79,7 +79,7 @@ Frame loop of a worker:
 
 ### Settings window (`settings_window`)
 - Modeless Win32 dialog (English, comctl32 v6, one page with groups), opened from the tray menu or by a double-click. Covers every config key
-- Edits are previewed in memory; OK/Apply write only the keys that changed, Cancel restores. A slider changes only its own key, so file values outside its range or grid survive
+- Edits are previewed in memory; OK/Apply write only the keys that changed, Cancel/Esc restore; closing the window or tray Exit with unapplied edits asks (Yes/No/Cancel). A slider changes only its own key, so file values outside its range or grid survive
 - File edits while it is open are merged: keys that changed in the file win, other unsaved edits stay. An empty or missing file is ignored (editors truncate it before writing; the write that follows signals again). Tray commands update it too. "Defaults" leaves on/off and `exclude`
 
 ### Pause, recovery, multi-monitor

@@ -5,7 +5,7 @@
 #include "config.h"
 
 // The settings dialog (modeless). Edits are previewed live without touching the file; OK and Apply write the keys
-// that changed, Cancel and closing restore. Moving a slider changes only its own key, so a value set in the file
+// that changed, Cancel restores, closing asks. Moving a slider changes only its own key, so a value set in the file
 // outside a slider's range or grid survives.
 class SettingsWindow {
 public:
@@ -15,7 +15,8 @@ public:
     void Open(HINSTANCE inst, ConfigFile& file, const Config& current, Preview preview);
     bool IsOpen() const { return hwnd_ != nullptr; }
     HWND Window() const { return hwnd_; }
-    void Close();  // without restoring the saved settings
+    bool AskClose();  // asks about unapplied edits first; false: stays open
+    void Close();     // without restoring the saved settings
 
     // The file was edited: keys that changed in it replace the edits, other unsaved edits stay. Returns the config
     // to apply.

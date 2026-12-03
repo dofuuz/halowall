@@ -24,6 +24,7 @@ Settings
 --------
 Tray menu -> Settings... (or a double-click on the icon). Changes show at once;
 OK or Apply saves them, Cancel takes them back.
+Closing the window (or exiting) with unsaved changes asks first.
 
 They are kept in %APPDATA%\HaloWall\config.ini, which is created with defaults
 on the first run and can also be edited directly (tray menu -> Open settings
