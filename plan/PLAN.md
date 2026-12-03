@@ -48,7 +48,7 @@ Frame loop of a worker:
 
 ### Wallpaper layer (`wallpaper_host`)
 - `SendMessageTimeout(Progman, 0x052C, 0xD, 1)`, then on 24H2+ (Progman has a WorkerW child): `SetParent(Progman)` and place below `SHELLDLL_DefView`. The flip swap chain works without `WS_EX_LAYERED` (verified on 26300)
-- Classic path (top-level WorkerW after the `SHELLDLL_DefView` host) is kept but untested
+- Classic path (top-level WorkerW after the `SHELLDLL_DefView` host) is kept; attach and capture run in CI (Windows Server 2022, software rendering), how it looks is unchecked
 - Explorer restart (`TaskbarCreated`) or a lost window → rebuild that worker
 
 ### Window tracking (`window_tracker`)
@@ -140,10 +140,10 @@ tools/make_icon.py            # renders res/app.ico (Pillow + NumPy)
 | Stage | Status |
 |---|---|
 | M0 spikes, M1 MVP, M2 quality, M2.5 bloom, M3 multi-monitor, M3.5 drag flicker | ✅ done |
-| M4 distribution (static CRT, icon, portable zip 0.2.0) | 🔶 zip built 2026-12-02 with M5 and M6; awaiting a run on another PC (this PC has no Windows Sandbox) |
+| M4 distribution (static CRT, icon, portable zip 0.2.1) | 🔶 zip built 2026-12-03 with M5 and M6; awaiting a run on another PC (this PC has no Windows Sandbox) |
 | M5 behaviour fixes: fade, Window Peek, HDR | ✅ done |
 | M6 product: name (HaloWall), settings window | ✅ done |
-| M7 release: CI/CD, signing, Microsoft Store | 🔶 public under MIT; CI next |
+| M7 release: CI/CD, signing, Microsoft Store | 🔶 public under MIT, CI done; release workflow next |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 

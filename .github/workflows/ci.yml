@@ -35,14 +35,16 @@ jobs:
         shell: pwsh
         run: ./.github/check_build.ps1
 
-      - name: Smoke test (informational, the runner has no GPU)
-        continue-on-error: true
+      - name: Smoke test (attach, capture; software rendering on the runner)
         timeout-minutes: 2
         shell: pwsh
         run: |
           $p = Start-Process build/Release/halowall.exe '--log build/smoke.log --seconds 5' -PassThru -Wait
           Get-Content build/smoke.log
           if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+          foreach ($line in 'built: ', 'capture: ') {
+            if (-not (Select-String -Path build/smoke.log -SimpleMatch $line -Quiet)) { throw "no '$line' in the log" }
+          }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
