@@ -15,4 +15,4 @@ A Windows desktop wallpaper that makes the area around each window glow in that 
 ```
 
 ## License
-[MIT](LICENSE). [Privacy policy](PRIVACY.md): nothing is collected or transmitted.
+[MIT](LICENSE)

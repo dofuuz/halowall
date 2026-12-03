@@ -4,5 +4,3 @@ Portable zip for Windows 11 x64: extract it anywhere and run `halowall.exe` (see
 
 - SHA-256 of `{zip}`: `{sha256}`
 - Build attestation: `gh attestation verify {zip} --repo {repo}`
-
-[Privacy policy](https://github.com/{repo}/blob/main/PRIVACY.md)
