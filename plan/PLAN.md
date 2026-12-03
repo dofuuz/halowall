@@ -143,6 +143,7 @@ tools/make_icon.py            # renders res/app.ico (Pillow + NumPy)
 | M4 distribution (static CRT, icon, portable zip 0.2.0) | 🔶 zip built 2026-12-02 with M5 and M6; awaiting a run on another PC (this PC has no Windows Sandbox) |
 | M5 behaviour fixes: fade, Window Peek, HDR | ✅ done |
 | M6 product: name (HaloWall), settings window | ✅ done |
+| M7 release: CI/CD, signing, Microsoft Store | 🔶 public under MIT; CI next |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 

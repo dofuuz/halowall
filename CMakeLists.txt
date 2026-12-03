@@ -46,7 +46,7 @@ target_compile_definitions(halowall PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN
 target_compile_options(halowall PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(halowall PRIVATE d3d11 dxgi dwmapi shcore user32 shell32 gdi32 ole32 wtsapi32 advapi32 comctl32)
 
-# Portable zip: cmake --build <dir> --target dist  ->  dist/halowall-<version>-win64.zip (exe + README)
+# Portable zip: cmake --build <dir> --target dist  ->  dist/halowall-<version>-win64.zip (exe + README + LICENSE)
 set(DIST_NAME halowall-${PROJECT_VERSION}-win64)
 set(DIST_DIR ${CMAKE_SOURCE_DIR}/dist)
 file(MAKE_DIRECTORY ${DIST_DIR})
@@ -55,6 +55,7 @@ add_custom_target(dist
   COMMAND ${CMAKE_COMMAND} -E make_directory ${DIST_NAME}
   COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:halowall> ${DIST_NAME}/
   COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/res/README.txt ${DIST_NAME}/
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/LICENSE ${DIST_NAME}/LICENSE.txt
   COMMAND ${CMAKE_COMMAND} -E tar cf ${DIST_NAME}.zip --format=zip ${DIST_NAME}
   WORKING_DIRECTORY ${DIST_DIR}
   DEPENDS halowall

@@ -13,3 +13,6 @@ A Windows desktop wallpaper that makes the area around each window glow in that 
 .\build\Release\halowall.exe                  # tray icon: right-click for the menu, double-click for settings
 .\build\Release\halowall.exe --log stats.log --seconds 20   # debug: stats log (GPU time, memory, edge-sample luma), auto-exit
 ```
+
+## License
+[MIT](LICENSE). [Privacy policy](PRIVACY.md): nothing is collected or transmitted.

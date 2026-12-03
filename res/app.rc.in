@@ -19,9 +19,11 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
+            VALUE "CompanyName", "dofuuz"
             VALUE "FileDescription", "HaloWall: ambient window glow wallpaper"
             VALUE "FileVersion", AMBI_VERSION_STRING
             VALUE "InternalName", "halowall"
+            VALUE "LegalCopyright", "Copyright (c) 2026 dofuuz. MIT License."
             VALUE "OriginalFilename", "halowall.exe"
             VALUE "ProductName", "HaloWall"
             VALUE "ProductVersion", AMBI_VERSION_STRING
