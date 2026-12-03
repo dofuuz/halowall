@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # release.yml
+    outputs:
+      name:
+        description: Name of the dist folder; the artifact is <name>-unsigned
+        value: ${{ jobs.build.outputs.name }}
 
 permissions:
   contents: read
@@ -16,6 +21,8 @@ jobs:
   build:
     runs-on: windows-2022 # VS 2022, like the development PC; -latest has a newer Visual Studio
     timeout-minutes: 15
+    outputs:
+      name: ${{ steps.check.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
