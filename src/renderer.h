@@ -140,6 +140,7 @@ private:
     bool hdr_ = false;  // the monitor is in HDR mode
     POINT origin_{};
     UINT width_ = 0, height_ = 0;
+    UINT outWidth_ = 0, outHeight_ = 0;      // swap chain
     UINT smallWidth_ = 0, smallHeight_ = 0;  // 1/4 res: glow
     UINT emitWidth_ = 0, emitHeight_ = 0;    // 1/8 res plus margins, multiple of 2^(levels-1)
 

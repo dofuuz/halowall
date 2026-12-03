@@ -45,6 +45,9 @@ struct alignas(16) BlurParams {
 constexpr UINT kAtlasW = AMBI_EDGE_SAMPLES;
 constexpr UINT kAtlasH = AMBI_MAX_WINDOWS;
 
+// The glow is smooth, so the swap chain is smaller than the monitor and DWM (or an overlay plane) scales it up.
+constexpr UINT kOutputDiv = 2;
+
 // Picks per-level weights so a window edge (a half plane of light) fades like the configured falloff.
 // Blur level i is close to a Gaussian with sigma = kLevelSigma * texel size of that level (blur sigma 2 texels,
 // plus the box filters of emission and mips and the B-spline upsampling); its response at distance d from a
@@ -156,8 +159,11 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         return false;
 
     DXGI_SWAP_CHAIN_DESC1 sd{};
-    sd.Width = width_;
-    sd.Height = height_;
+    outWidth_ = (width_ + kOutputDiv - 1) / kOutputDiv;
+    outHeight_ = (height_ + kOutputDiv - 1) / kOutputDiv;
+    sd.Width = outWidth_;
+    sd.Height = outHeight_;
+    sd.Scaling = DXGI_SCALING_STRETCH;
     // HDR: 10-bit sRGB (DWM scales it by the SDR white level). An FP16 scRGB one costs twice the memory, and comes out
     // too bright in Win+PrintScreen screenshots (not divided by the SDR white level).
     sd.Format = hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -388,6 +394,7 @@ void Renderer::Render(const WindowTracker::Slots& slots, const GlowSettings& s) 
     ctx_->OMSetRenderTargets(1, &noRtv, nullptr);
     ctx_->GenerateMips(emitSrv_.Get());
     for (UINT level = 0; level < AMBI_BLUR_LEVELS; ++level) {
+        if (levelWeights_[level] <= 0) continue;  // glow_ps doesn't read it
         const UINT w = emitWidth_ >> level, h = emitHeight_ >> level;
         SetBlur(1, 0, level);
         Pass(tempRtvs_[level].Get(), w, h, blurPs_.Get(), emitSrv_.Get(), nullptr);
@@ -395,7 +402,7 @@ void Renderer::Render(const WindowTracker::Slots& slots, const GlowSettings& s) 
         Pass(blurRtvs_[level].Get(), w, h, blurPs_.Get(), tempSrv_.Get(), nullptr);
     }
     Pass(glowRtv_.Get(), smallWidth_, smallHeight_, glowPs_.Get(), blurSrv_.Get(), nullptr);
-    Pass(backBufferRtv_.Get(), width_, height_, compositePs_.Get(), glowSrv_.Get(), nullptr);
+    Pass(backBufferRtv_.Get(), outWidth_, outHeight_, compositePs_.Get(), glowSrv_.Get(), nullptr);
 
     ID3D11ShaderResourceView* none = nullptr;  // these targets get bound as RTVs next frame
     ctx_->PSSetShaderResources(0, 1, &none);
