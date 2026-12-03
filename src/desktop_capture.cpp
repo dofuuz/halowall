@@ -64,6 +64,7 @@ void DesktopCapture::ResetDuplication() {
 }
 
 DesktopCapture::Result DesktopCapture::Acquire(UINT timeoutMs, std::vector<RECT>& dirty) {
+    Release();
     DXGI_OUTDUPL_FRAME_INFO info{};
     ComPtr<IDXGIResource> resource;
     const HRESULT hr = dup_->AcquireNextFrame(timeoutMs, &info, &resource);

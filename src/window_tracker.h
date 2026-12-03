@@ -11,6 +11,7 @@ struct WindowSlot {
     RECT rect{};          // visible bounds (DWM extended frame), screen px
     int z = 0;            // stacking position among tracked windows, 0 = topmost
     bool fresh = false;   // newly assigned: edge colors must not be blended with the slot's old contents
+    bool sampled = false;  // the renderer has edge samples of this window
     ULONGLONG movedAt = 0;  // GetTickCount64() of the last move or resize (0 = never)
     bool gone = false;      // closed/minimized/hidden: kept as a ghost (last rect, frozen colors) while it fades out
     float presence = 0;     // 0..1, animated toward 1 while shown, 0 while gone (fade in/out)
@@ -24,7 +25,9 @@ public:
     // Re-enumerates windows touching `area`. Returns true if any window appeared, vanished, moved or restacked.
     // Vanished windows stay as ghosts (gone) until ReleaseFaded() finds them faded out.
     bool Update(const RECT& area);
-    void MarkRendered();  // clears fresh
+    void MarkSampled();   // edge samples were taken of every window shown
+    bool NeedsSamples() const;
+    void MarkRendered();  // clears fresh (of sampled windows)
     const Slots& Get() const { return slots_; }
     Slots& GetMutable() { return slots_; }  // presence
     void ReleaseFaded();

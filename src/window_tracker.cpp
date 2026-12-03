@@ -92,7 +92,16 @@ bool WindowTracker::Update(const RECT& area) {
 }
 
 void WindowTracker::MarkRendered() {
-    for (WindowSlot& s : slots_) s.fresh = false;
+    for (WindowSlot& s : slots_)
+        if (s.sampled) s.fresh = false;
+}
+
+void WindowTracker::MarkSampled() {
+    for (WindowSlot& s : slots_) s.sampled |= s.hwnd && !s.gone;
+}
+
+bool WindowTracker::NeedsSamples() const {
+    return std::any_of(slots_.begin(), slots_.end(), [](auto& s) { return s.hwnd && !s.gone && !s.sampled; });
 }
 
 int WindowTracker::Count() const {

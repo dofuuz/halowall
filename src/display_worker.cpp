@@ -15,12 +15,22 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using Ms = std::chrono::duration<double, std::milli>;
 
-// Our own wallpaper shows up in the capture too; only changes inside windows matter.
-bool DirtyTouchesWindows(const std::vector<RECT>& dirty, const WindowTracker::Slots& slots) {
-    RECT overlap;
+// Slow GPUs only: while the desktop keeps changing, frames are captured and edges sampled at most this often: every captured frame
+// costs the GPU a lot, and the color smoothing hides the steps. Windows are still followed at the render rate.
+constexpr auto kSampleInterval = std::chrono::milliseconds(50);
+
+// Our own wallpaper shows up in the capture too; only changes in the bands where window edges are sampled matter
+// (edge_sample_ps: up to 2 * inset deep).
+bool DirtyTouchesEdges(const std::vector<RECT>& dirty, const WindowTracker::Slots& slots, float inset) {
+    const int band = static_cast<int>(std::ceil(2 * inset)) + 2;
+    RECT part;
     for (const RECT& d : dirty)
-        for (const WindowSlot& s : slots)
-            if (s.hwnd && IntersectRect(&overlap, &d, &s.rect)) return true;
+        for (const WindowSlot& s : slots) {
+            if (!s.hwnd || !IntersectRect(&part, &d, &s.rect)) continue;
+            if (part.left < s.rect.left + band || part.top < s.rect.top + band || part.right > s.rect.right - band ||
+                part.bottom > s.rect.bottom - band)
+                return true;
+        }
     return false;
 }
 
@@ -29,6 +39,7 @@ bool DirtyTouchesWindows(const std::vector<RECT>& dirty, const WindowTracker::Sl
 DisplayWorker::DisplayWorker(int index, HMONITOR monitor, const Config& config, bool enabled, bool suspended)
     : index_(index), monitor_(monitor), enabled_(enabled), suspended_(suspended), newConfig_(config) {
     wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     thread_ = std::thread(&DisplayWorker::Run, this);
 }
 
@@ -37,6 +48,7 @@ DisplayWorker::~DisplayWorker() {
     SetEvent(wake_);
     if (thread_.joinable()) thread_.join();
     CloseHandle(wake_);
+    if (timer_) CloseHandle(timer_);
 }
 
 void DisplayWorker::SetConfig(const Config& config) {
@@ -62,6 +74,15 @@ void DisplayWorker::RequestRebuild() {
 void DisplayWorker::Wait(DWORD ms) {
     // Also wakes for messages: the wallpaper window belongs to this thread.
     MsgWaitForMultipleObjects(1, &wake_, FALSE, ms, QS_ALLINPUT);
+}
+
+void DisplayWorker::WaitPrecise(double ms) {
+    if (ms <= 0) return;
+    LARGE_INTEGER due;
+    due.QuadPart = -static_cast<LONGLONG>(ms * 10000);  // relative, 100 ns units
+    if (!timer_ || !SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE)) return Wait(static_cast<DWORD>(ms) + 1);
+    const HANDLE handles[] = {wake_, timer_};
+    MsgWaitForMultipleObjects(2, handles, FALSE, INFINITE, QS_ALLINPUT);
 }
 
 bool DisplayWorker::Build() {
@@ -136,6 +157,9 @@ void DisplayWorker::Run() {
     bool probeWanted = false;  // window content may have changed; ask the GPU
     bool resampleAfterMove = false;  // a window moved: sample the first frame after it has settled
     auto lastMove = start;
+    auto lastSample = start - kSampleInterval;  // last frame captured
+    auto lastTrack = start;
+    bool wasSlow = false;
     auto lastPeek = start;     // LivePreview window last seen
     constexpr auto kPeekHold = std::chrono::milliseconds(500);  // measured gaps between thumbnails: 0.3-0.4 s
     unsigned content = 0, uploads = 0, probes = 0, probeHits = 0, renders = 0;
@@ -272,27 +296,46 @@ void DisplayWorker::Run() {
             timeout = left > 0 ? static_cast<UINT>(std::ceil(left)) : 0;
         }
 
-        if (capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content) {
-            ++content;
-            const bool moved = tracker_.Update(output_);
+        // Between two captured frames only follow the windows.
+        const auto untilSample = Ms(lastSample + kSampleInterval - Clock::now()).count();
+        const bool slow = renderer_.SlowGpu();
+        if (slow != wasSlow) Log("[%d] GPU %s: edge sampling %s", index_, slow ? "slow" : "fast", slow ? "limited" : "at every frame");
+        wasSlow = slow;
+        const bool skipCapture = slow && untilSample > 0 && haveFrame && !forceUpload_;
+        bool captured = false, moved = false;
+        if (skipCapture) {
+            const double untilTrack = Ms(interval - (Clock::now() - lastTrack)).count();
+            WaitPrecise(std::min({static_cast<double>(timeout), untilSample, std::max(untilTrack, 0.0)}));
+        } else {
+            captured = capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content;
+            if (captured) lastSample = Clock::now();
+        }
+        if (captured || (skipCapture && Clock::now() - lastTrack >= interval)) {
+            lastTrack = Clock::now();
+            moved = tracker_.Update(output_);
             if (moved) {
-                lastMove = Clock::now();
+                lastMove = lastTrack;
                 resampleAfterMove = true;
+                if (!tracker_.DesktopVisible(output_)) {
+                    desktopHidden_ = true;
+                    capture_.ResetDuplication();
+                    Log("[%d] desktop covered: pausing capture", index_);
+                    continue;
+                }
+                if (tracker_.NeedsSamples()) forceUpload_ = true;  // new window: don't wait
             }
-            if (moved && !tracker_.DesktopVisible(output_)) {
-                desktopHidden_ = true;
-                capture_.ResetDuplication();
-                Log("[%d] desktop covered: pausing capture", index_);
-                continue;
-            }
+        }
+        if (captured) {
+            ++content;
             if (moved || forceUpload_) {
                 renderer_.UploadFrame(capture_.Frame(), tracker_.Get(), glow_);
                 haveFrame = true;
                 forceUpload_ = false;
+                tracker_.MarkSampled();
                 if (!peek_) glow_.freezeColors = false;  // after a Peek: these samples are clean again
                 invalidate(moved);
                 ++uploads;
-            } else if (DirtyTouchesWindows(dirty, tracker_.Get())) {
+            } else if (DirtyTouchesEdges(dirty, tracker_.Get(), glow_.inset)) {
                 // Dirty rects also cover our own wallpaper, so they only say "maybe".
                 renderer_.UploadFrame(capture_.Frame(), tracker_.Get(), glow_);
                 haveFrame = probeWanted = true;
@@ -300,8 +343,9 @@ void DisplayWorker::Run() {
             }
         } else if (!capture_.HasDuplication()) {
             forceUpload_ = true;  // lost (mode change, secure desktop); recreated next iteration
+        } else if (moved) {
+            invalidate(true);
         }
-        capture_.Release();
 
         if (const auto changed = renderer_.PollProbe()) {
             ++probes;
@@ -323,7 +367,7 @@ void DisplayWorker::Run() {
             const float step = config_.fadeMs > 0 ? static_cast<float>(stepMs / config_.fadeMs) : 1.0f;
             bool fading = false;
             for (WindowSlot& s : tracker_.GetMutable()) {
-                if (!s.hwnd) continue;
+                if (!s.hwnd || (!s.sampled && !s.gone)) continue;  // no colors yet: dark until sampled
                 const float target = s.gone ? 0.0f : 1.0f;
                 s.presence = s.presence < target ? std::min(target, s.presence + step) : std::max(target, s.presence - step);
                 fading |= s.presence != target;

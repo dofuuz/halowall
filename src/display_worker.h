@@ -31,9 +31,11 @@ private:
     void Teardown();
     void ApplyConfig();
     void Wait(DWORD ms);
+    void WaitPrecise(double ms);  // not rounded to the 15.6 ms system timer tick
 
     const int index_;
     const HMONITOR monitor_;
+    HANDLE timer_ = nullptr;
     HANDLE wake_ = nullptr;  // auto-reset: state or config changed, or stop
     std::atomic<bool> stop_{false};
     std::atomic<bool> enabled_;

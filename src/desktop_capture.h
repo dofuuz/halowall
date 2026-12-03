@@ -17,7 +17,8 @@ public:
     bool HasDuplication() const { return dup_ != nullptr; }
     void ResetDuplication();
 
-    // On Content: Frame() is valid and `dirty` holds the changed areas (screen px) until Release().
+    // On Content: Frame() is valid and `dirty` holds the changed areas (screen px) until the next Acquire() or
+    // Release(). Holding the frame keeps the OS from copying desktop updates to it meanwhile.
     Result Acquire(UINT timeoutMs, std::vector<RECT>& dirty);
     ID3D11Texture2D* Frame() const { return frame_.Get(); }
     void Release();
