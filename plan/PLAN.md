@@ -144,8 +144,58 @@ tools/make_icon.py            # renders res/app.ico (Pillow + NumPy)
 | M5 behaviour fixes: fade, Window Peek, HDR | ✅ done |
 | M6 product: name (HaloWall), settings window | ✅ done |
 | M7 release: CI/CD, signing, Microsoft Store | 🔶 public under MIT, CI done; release workflow next |
+| M8 low-end GPUs (Intel N100) | 🔶 baseline measured 2026-12-03; see below |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
+
+### M8: low-end GPUs
+Test PC: Intel N100 (UHD Graphics), one 4K 60 Hz SDR monitor at 150%, Windows 11 22631, driven by `tools/remote/bench.py`
+(`setup_target.ps1` prepares a PC; connection data stays in the uncommitted `tools/remote/local/`).
+
+Baseline (4 test windows, default settings; GPU % depends on the clock, so small differences mean little):
+
+| Scene | HaloWall | HaloWall fps | DWM fps | GPU total | GPU HaloWall | GPU DWM |
+|---|---|---|---|---|---|---|
+| idle | off / on | 0 | 0 | 0% | 0% | 0% |
+| drag | off / on | – / 38 | 60 / 43 | 14 / 91% | – / 19% | 14 / 72% |
+| edge colors change | off / on | – / 38 | 60 / 41 | 17 / 93% | – / 19% | 7 / 70% |
+| only a window's center changes | off / on | – / 0 | 60 / 60 | 5 / 17% | – / 11% | 2 / 4% |
+
+Upload ~0.6 ms, render ~4.5-5 ms, DWM ~17 ms per composed frame (over a 60 Hz frame). Experiments, drag scene:
+- Capture without rendering: DWM 31%. Rendering without capture: 35%. Both: 72%
+- No effect: releasing the frame only before the next acquire; blt swap chain (no overlay plane; worse)
+- Swap chain at 1/2 res: HaloWall 19 → 12%, DWM unchanged. Sampling at 20 Hz: DWM 72 → 64%. Both: total 72%
+- `fps=30` → 23 fps, total 68%; `fps=15` → 14 fps, total 54%. The real rate falls short of the setting
+
+Partial presents (experiment, 2026-12-03; `FLIP_SEQUENTIAL` + `Present1`; the changing window was hard-coded):
+
+| Variant (drag / color) | HaloWall fps | DWM fps | GPU total | GPU DWM |
+|---|---|---|---|---|
+| full dirty rect (control) | 39 / 39 | 43 / 41 | 90 / 94% | 71 / 70% |
+| 64×64 px (lower bound) | 43 / 46 | 60 / 60 | 61 / 63% | 34 / 23% |
+| changed window + 840 px | 42 / 43 | 60 / 60 | 64 / 71% | 42 / 40% |
+| + 840 px, 1/2 res, sampling at 20 Hz, window interiors cut out | 35 / 35 | 60 / 60 | 49 / 61% | 36 / 36% |
+| + 420 px, whole screen every 4th frame | 41 / 40 | 52 / 50 | 68 / 70% | 46 / 43% |
+| the same, 1/2 res, 20 Hz, no zero-weight levels | 35 / 35 | 52 / 52 | 48 / 51% | 39 / 37% |
+
+- Works: DWM is back at 60 fps. Cutting window interiors out of the dirty region doesn't help
+- Not shippable as is: 4 radii (840 px) from a bright window's edge the glow is still ~25/255 (R = 210), 6 radii ~4/255,
+  so a fixed cut can leave a visible seam. The test windows were small enough for the rect to stay well below the screen;
+  bigger or several changing windows gain less. Whole screen every 4th frame: far glow up to ~4 frames stale, not judged by eye
+- Content changes don't tell which window changed yet (the probe counts over all windows)
+- Blur runs on all 7 levels, though the fit gives weight 0 to most (R = 210: levels 4 and 5 only). Skipping those:
+  render ~4.5-5 → ~3.7 ms, with 1/2 res ~1.8 ms (one skip-only drag GPU % reading, 53%, is an unexplained outlier)
+
+Steps (one at a time, measured on the N100):
+1. ~~Experiment: partial presents~~ (done, above)
+2. Skip blur levels with weight 0 (same picture)
+3. 1/2 res swap chain (check the dither grain by eye)
+4. Sample edges at 20 Hz while rendering; skip dirty rects that don't touch the sampled edge band
+5. Partial presents: per-window change detection, near region every frame and the whole screen at a lower rate, final
+   full present when settling; check for seams by eye
+6. Frame pacing below the `fps` setting; smoothing by elapsed time (`emaAlpha` assumes the configured rate, so colors
+   lag and may stop short of converging when frames are late); 30 fps when only colors change
+7. If still short: lower the rate automatically on slow GPUs
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design
