@@ -170,6 +170,8 @@ def main():
                 rows.append((time.perf_counter() - start, rect[0] - l, *probe.bands(img, rect)))
             if a.mouse:
                 mouse_button(False)
+        if len(rows) < 3:
+            sys.exit("too few screenshots to measure")
         v = np.array([row[2:] for row in rows])
         print(f"{a.mode}: {len(v)} shots; band brightness, sRGB 0-255 (|step| = change between shots)")
         for k, side in enumerate(SIDES):
