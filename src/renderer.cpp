@@ -46,10 +46,6 @@ constexpr UINT kAtlasH = AMBI_MAX_WINDOWS;
 // The glow is smooth, so the swap chain is smaller than the monitor and DWM (or an overlay plane) scales it up.
 constexpr UINT kOutputDiv = 2;
 
-// GPU is slow: most renders take longer than this. Measured at 4K: Intel N100 1.8-2.5 ms, RTX 5070 Ti ~0.1 ms.
-constexpr double kSlowRenderMs = 1.0;
-constexpr int kSlowVotes = 30;
-
 // Picks per-level weights so a window edge (a half plane of light) fades like the configured falloff.
 // Blur level i is close to a Gaussian with sigma = kLevelSigma * texel size of that level (blur sigma 2 texels,
 // plus the box filters of emission and mips and the B-spline upsampling); its response at distance d from a
@@ -420,7 +416,7 @@ std::optional<bool> Renderer::PollProbe() {
 }
 
 void Renderer::TimerBegin(GpuTimer& t) {
-    if (!profiling_ && &t != &render_) return;
+    if (!profiling_) return;
     if (!t.disjoint) {
         D3D11_QUERY_DESC qd{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
         dev_->CreateQuery(&qd, &t.disjoint);
@@ -455,12 +451,6 @@ void Renderer::TimerPoll(GpuTimer& t) {
     t.inFlight = false;
     if (dj.Disjoint || !dj.Frequency) return;
     const double ms = static_cast<double>(end - begin) * 1000.0 / static_cast<double>(dj.Frequency);
-    if (&t == &render_) {
-        // Votes, not an average: a single render now and then takes 10x as long (cold clocks, preemption).
-        slowVotes_ = std::clamp(slowVotes_ + (ms > kSlowRenderMs ? 1 : -1), 0, kSlowVotes);
-        if (slowVotes_ == kSlowVotes) slow_ = true;
-        if (slowVotes_ == 0) slow_ = false;
-    }
     t.stats.avgMs += ms;
     t.stats.maxMs = std::max(t.stats.maxMs, ms);
     ++t.stats.count;

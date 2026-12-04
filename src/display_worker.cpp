@@ -15,13 +15,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using Ms = std::chrono::duration<double, std::milli>;
 
-// While the desktop keeps changing, frames are captured and edges sampled at most at the render rate. Slow GPUs: at most
-// this often, since every captured frame costs the GPU a lot and the color smoothing hides the steps. Windows are still
-// followed at the render rate.
-constexpr auto kSlowSampleInterval = std::chrono::milliseconds(50);
-
-// A render may start this much before it is due, rather than miss the frame that woke us.
-constexpr auto kEarly = std::chrono::milliseconds(2);
+// A render may start this much before it is due, rather than wait for a moment.
+constexpr auto kEarly = std::chrono::milliseconds(1);
 
 // Our own wallpaper shows up in the capture too; only changes in the bands where window edges are sampled matter
 // (edge_sample_ps: up to 2 * inset deep).
@@ -159,9 +154,6 @@ void DisplayWorker::Run() {
     bool probeWanted = false;  // window content may have changed; ask the GPU
     bool resampleAfterMove = false;  // a window moved: sample the first frame after it has settled
     auto lastMove = start;
-    auto lastSample = start - std::chrono::seconds(1);  // last frame captured
-    auto lastTrack = start;
-    bool wasSlow = false;
     auto lastPeek = start;     // LivePreview window last seen
     constexpr auto kPeekHold = std::chrono::milliseconds(500);  // measured gaps between thumbnails: 0.3-0.4 s
     unsigned content = 0, uploads = 0, probes = 0, probeHits = 0, renders = 0;
@@ -294,41 +286,22 @@ void DisplayWorker::Run() {
             forceUpload_ = true;
         }
 
-        // Wait for a new desktop frame, but not past the next render slot or a probe result.
+        // Rendering: one step per render on the due-time grid. Wait until it is due, take the latest desktop frame (if
+        // the desktop changed since the last one), follow the windows and render with both. Idle: sleep until the
+        // desktop changes.
         const Ms interval(1000.0 / renderRate());
-        UINT timeout = 100;
-        if (renderer_.ProbePending()) {
-            timeout = 1;
-        } else if (haveFrame && (pending || now < settleUntil)) {
-            const double left = Ms(nextRender - now).count();
-            timeout = left > 0 ? static_cast<UINT>(std::ceil(left)) : 0;
-        }
-
-        // Between two captured frames only follow the windows.
-        const bool slow = renderer_.SlowGpu();
-        if (slow != wasSlow) Log("[%d] GPU %s: edge sampling %s", index_, slow ? "slow" : "fast", slow ? "limited" : "at the render rate");
-        wasSlow = slow;
-        const Ms sampleInterval = slow ? Ms(kSlowSampleInterval) : interval - Ms(kEarly);
-        const double untilSample = (sampleInterval - Ms(now - lastSample)).count();
-        const bool skipCapture = untilSample > 0 && haveFrame && !forceUpload_;
-        bool captured = false, moved = false;
-        // Right before a render, so that the glow is drawn with the latest window positions.
         const bool rendering = haveFrame && (pending || now < settleUntil);
-        const auto trackDue = rendering ? nextRender
-                                        : lastTrack + std::chrono::duration_cast<Clock::duration>(interval);
-        if (skipCapture) {
-            WaitPrecise(std::min({renderer_.ProbePending() ? 1.0 : 100.0, untilSample, Ms(trackDue - now).count()}));
-        } else {
-            captured = capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content;
-            if (captured) lastSample = Clock::now();
+        if (rendering && now < nextRender - kEarly) {
+            WaitPrecise(Ms(nextRender - now).count());
+            continue;  // early on messages and wake events; the step runs at the top of the next turn
         }
-        // Also when a render is due but no frame came in time (fps above the refresh rate: the presents keep the loop
-        // behind, so the acquire gives up before DWM composes): the glow would be drawn where the windows were.
-        if (captured || ((skipCapture || rendering) && Clock::now() >= trackDue - kEarly)) {
-            lastTrack = Clock::now();
+        const UINT timeout = rendering ? 0 : renderer_.ProbePending() ? 1 : 100;
+        const bool captured = capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content;
+        bool moved = false;
+        if (captured || rendering) {
             moved = tracker_.Update(output_);
             if (moved) {
-                lastMove = lastTrack;
+                lastMove = Clock::now();
                 resampleAfterMove = true;
                 if (!tracker_.DesktopVisible(output_)) {
                     desktopHidden_ = true;
@@ -360,6 +333,9 @@ void DisplayWorker::Run() {
         } else if (moved) {
             invalidate(true);
         }
+        // Updates that come while a frame is held only show up in a frame after the next composition, so holding it
+        // until the next step would leave every other step without one.
+        capture_.Release();
 
         if (const auto changed = renderer_.PollProbe()) {
             ++probes;

@@ -37,9 +37,9 @@ Renderer
 ```
 
 Frame loop of a worker:
-1. Wait in `AcquireNextFrame`, at most at the render rate (slow GPUs: every 50 ms; slow = most renders take over 1 ms of
-   GPU time). In between a high-resolution timer wakes the worker right before each render to enumerate the windows (no
-   WinEvent hooks). Frames are held until the next acquire
+1. Idle: wait in `AcquireNextFrame` for a desktop change. Rendering: one step per render on the due-time grid (a
+   high-resolution timer wakes the worker): take the latest accumulated frame if there is one (`Acquire(0)`), enumerate
+   the windows (no WinEvent hooks), upload, render. Frames are released right after the upload
 2. Window set or rects changed → render; sampled at the next captured frame (at once for a new window, dark until then)
 3. Dirty rects touch the sampled band of a window edge → upload and run a GPU probe (edge samples vs. those behind the
    last glow, 2/255 threshold, counted by an occlusion query, no readback). Our own wallpaper is part of the capture, so
@@ -106,7 +106,7 @@ Frame loop of a worker:
 | Key | Default | Description |
 |---|---|---|
 | `enabled` | 1 | On/off |
-| `fps` | 60 | Render rate while something changes (at 30 the glow visibly lags drags) |
+| `fps` | 60 | Render rate while something changes, at most the refresh rate (at 30 the glow visibly lags drags) |
 | `intensity` | 1.0 | Glow strength (tray presets 0.6 / 1.0 / 1.5) |
 | `radius` | 140 | Glow spread, px at 100% scaling |
 | `falloff` | `inv_square` | `inv_square` / `exp` |
@@ -205,6 +205,7 @@ Steps 2-4. One 6 s run each, drag / color:
 - 4 samples at ~16 Hz (50 ms rounded up to frames). Waits use a high-resolution timer. A new window is sampled at once
   and stays dark until then
 - User decision: 1/2 res on every PC; 50 ms sampling limit only on slow GPUs, others at most at the render rate. Slow = most renders take over 1 ms of GPU time
+  (the slow-GPU limit was removed again on 2026-12-04 to simplify the loop, see "Render loop" below)
   (30 votes, measured all the time). N100: detected, 51-52 / 47-49 fps; RTX 5070 Ti 4K: 0.05 ms, not limited. The edge-band
   test stays on everywhere
 - The GPU total stays high because more frames are drawn; only partial presents or a lower rate would change that
@@ -264,6 +265,58 @@ brightness of bands 30-150 px outside the window, sRGB 0-255; flicker = rms afte
   the present queue is always full, so each frame shows one refresh later. The render rate is now capped at the
   monitor's refresh rate (DisplayConfig target rate, read at build; a mode change rebuilds the worker). fps 60 on 30 Hz
   afterwards: 30 captures and renders/s, flicker 1.85, side std 6.0, the same as fps 30 (1.98 / 5.4-7.3 between runs)
+
+### Render loop: one capture per render
+User decision 2026-12-04: drop the 50 ms sampling limit of slow GPUs and simplify the loop. Three clocks (render due
+time, sample interval, track due time) needed `skipCapture`, the acquire timeout arithmetic, `kEarly` and the
+track-without-frame exception; cause 1 above came from them drifting apart.
+
+Done:
+- Idle (nothing to render): block in `AcquireNextFrame` (100 ms, 1 ms while a probe is pending); a frame → track,
+  upload (moved / forced) or upload + probe (dirty edge band)
+- Rendering: one step per render on the due-time grid: `WaitPrecise` until due, `Acquire(0)` (the latest accumulated
+  frame, if any), track, upload as above, render, present. Messages and wake events during the wait go round the loop
+- Removed: slow-GPU votes and `SlowGpu()`, render timer outside `--log`, `kSlowSampleInterval`, `lastSample` /
+  `sampleInterval` / `skipCapture`, `trackDue`, the acquire timeout arithmetic
+- Kept: due-time grid, refresh-rate cap, high-resolution timer (an acquire timeout waits on the 15.6 ms tick), dirty
+  edge filter and probe, resample after moves, Peek, new windows sampled at once
+- Fully frame-driven rendering (render per captured frame) was not taken: our own presents make frames, fps below the
+  refresh rate still needs a timer. `Present(N)` pacing would round fps to refresh / N
+- The user accepts the low-end loss (N100 below)
+
+The first version captured only every other step: updates that come while a frame is held show up in a frame only
+after the next composition, so `Acquire(0)` right after the release found nothing. The frame is now released right
+after the upload; captures = renders. glow_probe, flicker rms of the sides (run-to-run ±0.3):
+
+| Monitor | fps | renders/s | captures/s | flicker |
+|---|---|---|---|---|
+| 30 Hz | 60 (capped to 30) | 30 | 30 | 2.00 |
+| 30 Hz | 30 | 30 | 30 | 1.53 |
+| 30 Hz | 15 | 15 | 15 | 3.52 |
+| 120 Hz | 60 | ~45-60 | = renders | 0.70 |
+| 120 Hz | 120 | ~85-105 | = renders | 0.21 |
+
+- Static desktop, with and without a window: 0 renders, 0 captures
+- Idle (not rendering) captures follow the desktop again, at up to the refresh rate (before: at most the render rate),
+  e.g. a video inside a window on a 120 Hz monitor with fps 60. Only the dirty-rect test runs on them
+- Not checked yet: Peek, drags by eye
+
+Bench (agent.ps1, default settings, one run each; before = e68d00f, after = this loop). halo/DWM fps from PresentMon (N100
+only), the rest as in M8; on / log variant:
+
+| PC | Scene | HaloWall fps | DWM fps | test app fps | GPU total | GPU HaloWall | GPU DWM |
+|---|---|---|---|---|---|---|---|
+| N100 60 Hz | drag | 50 / 50 → 43 / 43 | 53 / 54 → 52 / 47 | 60 → 60 | 88 → 86% | 11 → 10% | 77 → 76% |
+| N100 60 Hz | color | 44 / 43 → 40 / 39 | 46 / 45 → 41 / 41 | 58 / 57 → 53 / 51 | 83 → 84% | 9 → 9% | 69 → 70% |
+| N100 60 Hz | center | 0 → 0 | 60 → 60 | 60 → 60 | 6.3 → 6.9% | 0 | 3.4 → 4.1% |
+| RTX 4K 120 Hz | drag | 60 → 60 (log) | - | 120 → 120 | 8.2 → 8.0% | 1.6 → 1.4% | 5.7 → 5.8% |
+| RTX 4K 120 Hz | color | 60 → 60 (log) | - | 120 → 120 | 10.2 → 9.9% | 1.8 → 1.4% | 5.1 → 5.2% |
+| RTX 4K 120 Hz | center | 0 → 0 | - | 120 → 120 | 4.3 → 4.7% | 0 | 2.3 → 2.5% |
+
+- N100: as expected from M8, drags 50 → 43 fps; colors 44 → 40 fps, and the app being watched drops 58 → 53 fps. The
+  center scene costs less than feared (+0.6% GPU, captures 15 → 60/s). Captures on the N100 are about half the renders
+  (DWM composes late), so the refresh-cap/release fixes don't give one capture per render there
+- RTX: no difference beyond noise; the center scene captures 60 → 120/s, GPU +0.2-0.4%
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design

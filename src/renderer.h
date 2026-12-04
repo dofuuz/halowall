@@ -41,9 +41,6 @@ public:
     bool ProbePending() const { return probePending_; }
     std::optional<bool> PollProbe();  // nullopt: nothing pending, or not finished yet
 
-    // Rendering takes the GPU long (measured all the time).
-    bool SlowGpu() const { return slow_; }
-
     // GPU timestamps around uploads and renders (for the stats log). Take*() resets the stats.
     void EnableProfiling(bool on) { profiling_ = on; }
     GpuTimeStats TakeUploadTimes() { return upload_.Take(); }
@@ -126,8 +123,6 @@ private:
     ComPtr<ID3D11PixelShader> compositePs_;
 
     GpuTimer upload_, render_;
-    int slowVotes_ = 0;
-    bool slow_ = false;
     bool profiling_ = false;
     // Per slot: the latest samples were taken while the window stood still (see UploadFrame).
     bool samplesSettled_[AMBI_MAX_WINDOWS]{};
