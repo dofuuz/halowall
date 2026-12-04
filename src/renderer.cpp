@@ -5,8 +5,6 @@
 #include <cstdint>
 #include <cstring>
 
-#include <DirectXPackedVector.h>
-
 #include "blur_ps.h"
 #include "composite_ps.h"
 #include "diff_ps.h"
@@ -283,34 +281,6 @@ void Renderer::UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& s
             samplesSettled_[i] = !slots[i].movedAt || now - slots[i].movedAt >= s.settleMs;
     }
     TimerEnd(upload_);
-    if (profiling_) DiagnoseSamples(slots);
-}
-
-void Renderer::DiagnoseSamples(const WindowTracker::Slots& slots) {
-    if (!diagStaging_) {
-        D3D11_TEXTURE2D_DESC td;
-        samplesTex_->GetDesc(&td);
-        td.BindFlags = 0;
-        td.Usage = D3D11_USAGE_STAGING;
-        td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        if (FAILED(dev_->CreateTexture2D(&td, nullptr, &diagStaging_))) return;
-    }
-    ctx_->CopyResource(diagStaging_.Get(), samplesTex_.Get());
-    D3D11_MAPPED_SUBRESOURCE m;
-    if (FAILED(ctx_->Map(diagStaging_.Get(), 0, D3D11_MAP_READ, 0, &m))) return;  // stalls; debug only
-    for (UINT y = 0; y < kAtlasH; ++y) {
-        if (!slots[y].hwnd || slots[y].gone) continue;
-        const auto* row = reinterpret_cast<const uint16_t*>(static_cast<const BYTE*>(m.pData) + y * m.RowPitch);
-        for (UINT x = 0; x < kAtlasW; ++x) {
-            float l = 0;
-            const float w[3] = {0.2126f, 0.7152f, 0.0722f};
-            for (int c = 0; c < 3; ++c) l += w[c] * DirectX::PackedVector::XMConvertHalfToFloat(row[x * 4 + c]);
-            l = std::clamp(l, 0.0f, 1.0f);
-            diag_.sampleLumaSum += 255 * (l <= 0.0031308f ? 12.92f * l : 1.055f * std::pow(l, 1 / 2.4f) - 0.055f);
-        }
-        diag_.sampleCount += kAtlasW;
-    }
-    ctx_->Unmap(diagStaging_.Get(), 0);
 }
 
 void Renderer::BindCommon() {

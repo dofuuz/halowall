@@ -151,7 +151,7 @@ def report(result: pathlib.Path) -> None:
               f"{r['gpuTotal']:8.1f}{r['gpuHaloWall']:8.1f}{r['gpuDwm']:8.1f}{r['cpuHaloWall']:7.1f}")
     log = result / "halowall.log"
     if log.exists():
-        print("GPU times (log variant; its sample readback slows the frame rate down):")
+        print("GPU times (log variant):")
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
             if "2s:" in line or "covered" in line:
                 print("  " + line)

@@ -397,10 +397,6 @@ void DisplayWorker::Run() {
         if (LogEnabled() && now - lastStats >= std::chrono::seconds(2)) {
             const GpuTimeStats up = renderer_.TakeUploadTimes();
             const GpuTimeStats rd = renderer_.TakeRenderTimes();
-            const SampleDiagStats sd = renderer_.TakeSampleDiag();
-            if (sd.sampleCount)
-                Log("[%d] samples: mean sRGB luma of window edges %.1f (%u samples)", index_,
-                    sd.sampleLumaSum / sd.sampleCount, sd.sampleCount);
             PROCESS_MEMORY_COUNTERS_EX mem{};
             GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem), sizeof mem);
             Log("[%d] 2s: content=%u uploads=%u probes=%u hits=%u renders=%u windows=%d | gpu upload %.3f/%.3f "

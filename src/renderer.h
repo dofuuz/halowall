@@ -23,12 +23,6 @@ struct GpuTimeStats {
     unsigned count = 0;
 };
 
-// Debug (--log): edge samples of live windows, sRGB luma 0-255 (HDR comparison).
-struct SampleDiagStats {
-    double sampleLumaSum = 0;
-    unsigned sampleCount = 0;
-};
-
 // capture -> edge samples (full res, window-aligned) -> smoothed edge atlas -> emission (1/8 res) -> blurred mip levels
 // -> glow = weighted sum of levels (1/4 res) -> composite to the wallpaper swap chain.
 class Renderer {
@@ -54,7 +48,6 @@ public:
     void EnableProfiling(bool on) { profiling_ = on; }
     GpuTimeStats TakeUploadTimes() { return upload_.Take(); }
     GpuTimeStats TakeRenderTimes() { return render_.Take(); }
-    SampleDiagStats TakeSampleDiag() { SampleDiagStats d = diag_; diag_ = {}; return d; }
 
 private:
     template <class T>
@@ -136,9 +129,6 @@ private:
     int slowVotes_ = 0;
     bool slow_ = false;
     bool profiling_ = false;
-    void DiagnoseSamples(const WindowTracker::Slots& slots);
-    ComPtr<ID3D11Texture2D> diagStaging_;
-    SampleDiagStats diag_;
     // Per slot: the latest samples were taken while the window stood still (see UploadFrame).
     bool samplesSettled_[AMBI_MAX_WINDOWS]{};
 

@@ -211,7 +211,8 @@ Steps 2-4. One 6 s run each, drag / color:
 
 Frame pacing (step 6): due times on their own grid (2 ms tolerance), smoothing and fades by
 elapsed time, frame latency 1, windows tracked right before a render. With 2+3, mean of 3 runs, drag / color
-(nominal limits; N100 counts come from the log variant, which is slower):
+(nominal limits; N100 counts come from the log variant, which was slower: its HDR sample readback stalled every
+upload, removed 2026-12-04):
 
 | PC | Sampling | HaloWall fps | DWM fps | GPU total | GPU HaloWall | uploads/s |
 |---|---|---|---|---|---|---|
