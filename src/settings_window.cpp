@@ -35,7 +35,7 @@ constexpr Slider kSliders[] = {
     {IDC_FADE, L"fade_ms", &Config::fadeMs, 0, 1000, 10, L"%.0f ms"},
 };
 
-constexpr int kFps[] = {30, 60, 75, 90, 120, 144, 165, 240};
+constexpr int kFps[] = {15, 20, 30, 60, 75, 90, 120, 144, 165, 240};
 
 std::wstring Number(float v) {
     wchar_t buf[32];
