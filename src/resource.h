@@ -4,7 +4,6 @@
 #define IDD_SETTINGS 100
 
 #define IDC_ENABLED 1001
-#define IDC_FALLOFF 1002
 #define IDC_FPS 1003
 #define IDC_EXCLUDE 1004
 #define IDC_DEFAULTS 1005

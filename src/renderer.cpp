@@ -46,12 +46,12 @@ constexpr UINT kAtlasH = AMBI_MAX_WINDOWS;
 // The glow is smooth, so the swap chain is smaller than the monitor and DWM (or an overlay plane) scales it up.
 constexpr UINT kOutputDiv = 2;
 
-// Picks per-level weights so a window edge (a half plane of light) fades like the configured falloff.
+// Picks per-level weights so a window edge (a half plane of light) fades as 1 / (1 + (d / radius)^2).
 // Blur level i is close to a Gaussian with sigma = kLevelSigma * texel size of that level (blur sigma 2 texels,
 // plus the box filters of emission and mips and the B-spline upsampling); its response at distance d from a
 // straight edge is erfc(d / (sigma * sqrt 2)) / 2. Non-negative least squares, weighted toward the dim tail
 // where errors show most on black.
-void FitLevelWeights(float radius, bool expFalloff, float (&weights)[AMBI_MAX_LEVELS]) {
+void FitLevelWeights(float radius, float (&weights)[AMBI_MAX_LEVELS]) {
     constexpr int kSamples = 96;
     constexpr int kLevels = AMBI_BLUR_LEVELS;
     const double kLevelSigma = std::sqrt(4.0 + 1.0 / 12 + 1.0 / 3);
@@ -60,7 +60,7 @@ void FitLevelWeights(float radius, bool expFalloff, float (&weights)[AMBI_MAX_LE
         const double d = 6.0 * radius * j / (kSamples - 1);
         const double x = d / radius;
         const double cut = std::clamp((x - 2.5) / 1.5, 0.0, 1.0);  // fade out by 4 radii, as before
-        const double target = (expFalloff ? std::exp(-x) : 1 / (1 + x * x)) * (1 - cut * cut * (3 - 2 * cut));
+        const double target = 1 / (1 + x * x) * (1 - cut * cut * (3 - 2 * cut));
         const double w2 = 1 / ((target + 0.05) * (target + 0.05));
         double a[kLevels];
         for (int i = 0; i < kLevels; ++i)
@@ -292,10 +292,9 @@ void Renderer::BindCommon() {
 }
 
 void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& s) {
-    if (s.radius != fitRadius_ || s.expFalloff != fitExp_) {
-        FitLevelWeights(s.radius, s.expFalloff, levelWeights_);
+    if (s.radius != fitRadius_) {
+        FitLevelWeights(s.radius, levelWeights_);
         fitRadius_ = s.radius;
-        fitExp_ = s.expFalloff;
     }
     GpuParams p{};
     p.screenSize[0] = static_cast<float>(width_);

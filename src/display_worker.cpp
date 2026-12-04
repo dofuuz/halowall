@@ -150,7 +150,6 @@ void DisplayWorker::ApplyConfig() {
     glow_.intensity = config_.intensity;
     glow_.saturation = config_.saturation;
     glow_.compression = config_.compression;
-    glow_.expFalloff = config_.expFalloff;
     tracker_.SetExclude(config_.exclude);
     restyle_ = true;
     forceUpload_ = true;  // edge samples depend on settings (inset), and are only taken from new frames

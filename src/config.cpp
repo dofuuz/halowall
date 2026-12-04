@@ -19,8 +19,6 @@ constexpr wchar_t kDefaultFile[] =
     L"intensity=1.0\r\n"
     L"; glow spread in px at 100% display scaling\r\n"
     L"radius=140\r\n"
-    L"; inv_square | exp\r\n"
-    L"falloff=inv_square\r\n"
     L"; how deep inside the window edge colors are sampled, px at 100%\r\n"
     L"inset=24\r\n"
     L"; color saturation boost (1 = as is)\r\n"
@@ -114,9 +112,6 @@ Config ConfigFile::Load() const {
     c.fadeMs = ReadFloat(p, L"fade_ms", c.fadeMs, 0, 5000);
 
     wchar_t buf[1024]{};
-    GetPrivateProfileStringW(kSection, L"falloff", L"inv_square", buf, 64, p);
-    c.expFalloff = _wcsicmp(buf, L"exp") == 0;
-
     GetPrivateProfileStringW(kSection, L"exclude", L"", buf, 1024, p);
     c.exclude = ParseExclude(buf);
     return c;

@@ -69,7 +69,7 @@ Frame loop of a worker:
 
 ### Bloom (`emit_ps`, `blur_ps`, `glow_ps`)
 - The whole window interior emits the color of its nearest edge point (saturation applied there), so the glow is continuous across the edge and light from neighbouring windows blends
-- Level weights are fitted on the CPU when `radius`/`falloff` change: non-negative least squares so that a straight edge fades like `1/(1+x²)` or `exp(-x)` over 0–6 radii, weighted toward the dim tail
+- Level weights are fitted on the CPU when `radius` changes: non-negative least squares so that a straight edge fades like `1/(1+x²)` (inverse square) over 0–6 radii, weighted toward the dim tail
 - Tone compression `c / (1 + k · luma(c))` keeps hue and stops bright windows and overlaps from blowing out
 - Small windows glow weaker and shorter (little emitting area; accepted)
 
@@ -110,7 +110,6 @@ Frame loop of a worker:
 | `fps` | 60 | Render rate while something changes, at most the refresh rate (at 30 the glow visibly lags drags) |
 | `intensity` | 1.0 | Glow strength (tray presets 0.6 / 1.0 / 1.5) |
 | `radius` | 140 | Glow spread, px at 100% scaling |
-| `falloff` | `inv_square` | `inv_square` / `exp` |
 | `inset` | 24 | Sampling depth inside the edge, px at 100% |
 | `saturation` | 1.2 | Color saturation boost |
 | `compression` | 1.0 | Tone compression of bright light (0 = linear) |

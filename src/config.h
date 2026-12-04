@@ -8,7 +8,6 @@ struct Config {
     int fps = 60;                       // render rate while something changes
     float intensity = 1.0f;
     float radius = 140;                 // glow spread, px at 100% display scaling
-    bool expFalloff = false;            // falloff=exp | inv_square
     float inset = 24;                   // sampling depth inside window edges, px at 100%
     float saturation = 1.2f;
     float compression = 1.0f;           // tone compression of bright light (0 = linear)

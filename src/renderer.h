@@ -15,7 +15,6 @@ struct GlowSettings {
     float moveAlpha = 1.0f;    // the same for windows that moved within settleMs (slower: their samples are noisy)
     unsigned settleMs = 50;    // edge samples of a window that moved more recently than this blend at moveAlpha
     float sdrWhiteNits = 80;   // brightness of SDR white in captured HDR (scRGB) frames
-    bool expFalloff = false;
     bool freezeColors = false;  // keep every window's edge colors (Window Peek, Snap Layouts: they show our glow)
 };
 
@@ -135,8 +134,7 @@ private:
     UINT smallWidth_ = 0, smallHeight_ = 0;  // 1/4 res: glow
     UINT emitWidth_ = 0, emitHeight_ = 0;    // 1/8 res plus margins, multiple of 2^(levels-1)
 
-    // Level weights fitted to the configured falloff; refitted when radius or falloff change.
+    // Level weights fitted to the inverse square falloff; refitted when the radius changes.
     float fitRadius_ = -1;
-    bool fitExp_ = false;
     float levelWeights_[AMBI_MAX_LEVELS]{};
 };

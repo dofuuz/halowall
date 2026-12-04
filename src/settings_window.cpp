@@ -90,7 +90,6 @@ Config SettingsWindow::FileChanged(const Config& loaded) {
     };
     merge(&Config::enabled);
     merge(&Config::fps);
-    merge(&Config::expFalloff);
     merge(&Config::exclude);
     for (const Slider& s : kSliders) merge(s.field);
     initial_ = loaded;
@@ -139,11 +138,6 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
     switch (id) {
     case IDC_ENABLED:
         draft_.enabled = IsDlgButtonChecked(hwnd_, id) == BST_CHECKED;
-        Changed();
-        break;
-    case IDC_FALLOFF:
-        if (code != CBN_SELCHANGE) break;
-        draft_.expFalloff = SendMessageW(control, CB_GETCURSEL, 0, 0) == 1;
         Changed();
         break;
     case IDC_FPS:
@@ -196,8 +190,6 @@ void SettingsWindow::InitControls() {
         SendDlgItemMessageW(hwnd_, s.id, TBM_SETRANGEMAX, FALSE, s.ToPos(static_cast<float>(s.max)));
         SendDlgItemMessageW(hwnd_, s.id, TBM_SETPAGESIZE, 0, 10);
     }
-    for (const wchar_t* text : {L"Inverse square", L"Exponential"})
-        SendDlgItemMessageW(hwnd_, IDC_FALLOFF, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
     SendDlgItemMessageW(hwnd_, IDC_EXCLUDE, EM_LIMITTEXT, 1000, 0);  // ConfigFile::Load reads up to 1023 characters
 }
 
@@ -212,8 +204,6 @@ void SettingsWindow::UpdateControls() {
         swprintf_s(text, s.format, v);
         SetDlgItemTextW(hwnd_, s.id + IDC_VALUE_OFFSET, text);
     }
-    SendDlgItemMessageW(hwnd_, IDC_FALLOFF, CB_SETCURSEL, draft_.expFalloff ? 1 : 0, 0);
-
     // The usual rates, plus the configured one if it is none of them.
     std::vector<int> rates(std::begin(kFps), std::end(kFps));
     if (std::find(rates.begin(), rates.end(), draft_.fps) == rates.end()) rates.push_back(draft_.fps);
@@ -258,7 +248,6 @@ bool SettingsWindow::Save() {
     auto set = [&](const wchar_t* key, const std::wstring& value) { ok = file_->Set(key, value.c_str()) && ok; };
     if (draft_.enabled != initial_.enabled) set(L"enabled", draft_.enabled ? L"1" : L"0");
     if (draft_.fps != initial_.fps) set(L"fps", std::to_wstring(draft_.fps));
-    if (draft_.expFalloff != initial_.expFalloff) set(L"falloff", draft_.expFalloff ? L"exp" : L"inv_square");
     if (draft_.exclude != initial_.exclude) set(L"exclude", FormatExclude(draft_.exclude));
     for (const Slider& s : kSliders)
         if (draft_.*s.field != initial_.*s.field) set(s.key, Number(draft_.*s.field));
