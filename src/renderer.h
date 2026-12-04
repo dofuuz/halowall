@@ -15,7 +15,7 @@ struct GlowSettings {
     unsigned settleMs = 50;       // edge samples of a window that moved more recently than this are not used
     float sdrWhiteNits = 80;   // brightness of SDR white in captured HDR (scRGB) frames
     bool expFalloff = false;
-    bool freezeColors = false;  // keep every window's edge colors (Window Peek: the capture shows glass windows)
+    bool freezeColors = false;  // keep every window's edge colors (Window Peek, Snap Layouts: they show our glow)
 };
 
 struct GpuTimeStats {

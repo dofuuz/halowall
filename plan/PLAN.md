@@ -73,9 +73,10 @@ Frame loop of a worker:
 - Tone compression `c / (1 + k · luma(c))` keeps hue and stops bright windows and overlaps from blowing out
 - Small windows glow weaker and shorter (little emitting area; accepted)
 
-### Window Peek
+### Window Peek and Snap Layouts
 - While Peek runs, `dwm.exe` owns a hidden top-level window of class `LivePreview` (no window attribute marks Peek). The peeked-away windows turn to glass that shows our own glow, so sampling them would feed the glow back into itself
 - Each worker loop checks `FindWindowW(L"LivePreview", nullptr)`. Peek counts as on while it exists and for 500 ms after (it is recreated between thumbnails); every window's colors are frozen and thaw with the first upload after that
+- Snap Layouts bar (a window dragged to the top edge) and Snap Assist: their acrylic and the zone previews blur our glow into the windows under them, the same feedback. `explorer.exe` shows them in `XamlExplorerHostIslandWindow` windows (measured 2026-12-04, Windows 11 26300). Every drag shows a small hint at the top in a visible, topmost one (2560×360 at the top of a 4K screen); when the cursor reaches the top edge and the bar opens, that window loses `WS_EX_TOPMOST`. Snap Assist is visible and not topmost too; hidden or cloaked ones are always there. A visible, uncloaked, non-topmost one counts as Peek, with the same hold, so plain drags don't freeze the other windows
 
 ### HDR
 - Capture: see edge sampling. An 8-bit duplication of an HDR desktop maps SDR content brighter and clips it (gray 128 → 165, red 200,40,40 → 255,16,16); FP16 samples equal SDR-mode ones within 0.02/255 (static solid-color windows)

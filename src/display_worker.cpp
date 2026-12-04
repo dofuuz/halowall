@@ -1,5 +1,6 @@
 #include "display_worker.h"
 
+#include <dwmapi.h>
 #include <psapi.h>
 #include <shellscalingapi.h>
 
@@ -30,6 +31,20 @@ bool DirtyTouchesEdges(const std::vector<RECT>& dirty, const WindowTracker::Slot
                 part.bottom > s.rect.bottom - band)
                 return true;
         }
+    return false;
+}
+
+// Snap Layouts: Explorer shows its UI in XAML island windows. Their acrylic and the zone previews blur what lies
+// behind, our glow included. Every window drag shows a small hint at the top in one of them (topmost); only when the
+// cursor reaches the top edge and the bar opens does that window lose WS_EX_TOPMOST. Snap Assist after a snap (window
+// thumbnails in the space left) is also a visible, non-topmost one. Hidden or cloaked ones are always there.
+bool SnapLayoutsOpen() {
+    for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"XamlExplorerHostIslandWindow", nullptr));) {
+        DWORD cloaked = 0;
+        if (IsWindowVisible(h) && !(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) &&
+            !(SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked))
+            return true;
+    }
     return false;
 }
 
@@ -154,7 +169,7 @@ void DisplayWorker::Run() {
     bool probeWanted = false;  // window content may have changed; ask the GPU
     bool resampleAfterMove = false;  // a window moved: sample the first frame after it has settled
     auto lastMove = start;
-    auto lastPeek = start;     // LivePreview window last seen
+    auto lastPeek = start;     // LivePreview window or Snap Layouts last seen
     constexpr auto kPeekHold = std::chrono::milliseconds(500);  // measured gaps between thumbnails: 0.3-0.4 s
     unsigned content = 0, uploads = 0, probes = 0, probeHits = 0, renders = 0;
     std::vector<RECT> dirty;
@@ -228,12 +243,13 @@ void DisplayWorker::Run() {
         // windows turn to glass, so their samples would show our own glow and feed it back into itself. All colors
         // are frozen (the glow stays as it was). Peek stays on for a moment after the window goes: it is recreated
         // when the cursor moves to another thumbnail, and DWM is still animating the windows back. The colors thaw
-        // only with the first upload after that, so no glass sample reaches the glow.
-        const bool peekNow = FindWindowW(L"LivePreview", nullptr) != nullptr;
+        // only with the first upload after that, so no glass sample reaches the glow. An open Snap Layouts bar and
+        // Snap Assist are handled the same way: they blur our glow into the windows under them.
+        const bool peekNow = FindWindowW(L"LivePreview", nullptr) != nullptr || SnapLayoutsOpen();
         if (peekNow) lastPeek = now;
         if (const bool peek = peekNow || (peek_ && now - lastPeek < kPeekHold); peek != peek_) {
             peek_ = peek;
-            Log("[%d] Window Peek %s", index_, peek ? "on" : "off");
+            Log("[%d] Window Peek / Snap Layouts %s", index_, peek ? "on" : "off");
             if (peek) {
                 glow_.freezeColors = true;
             } else {
