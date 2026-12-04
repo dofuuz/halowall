@@ -120,6 +120,8 @@ void DesktopCapture::FindTarget() {
         targetAdapter_ = paths[i].targetInfo.adapterId;
         targetId_ = paths[i].targetInfo.id;
         haveTarget_ = true;
+        const DISPLAYCONFIG_RATIONAL rate = paths[i].targetInfo.refreshRate;
+        if (rate.Denominator) display_.refreshHz = static_cast<double>(rate.Numerator) / rate.Denominator;
     }
 }
 

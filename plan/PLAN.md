@@ -235,6 +235,36 @@ Not done (user decision, 2026-12-03; the N100 at ~52 fps is good enough):
 - Partial presents: per-window change detection, near region every frame and the whole screen at a lower rate (seam risk)
 - 30 fps when only colors change; lowering the rate automatically on slow GPUs
 
+### Glow pulses while a window moves at low fps
+Reported 2026-12-04 with 15 and 20 added to the settings window's fps list: at 15 fps the glow brightens
+and dims while a window is dragged, not while it stands still.
+
+Measured with `tools/glow_probe.py` (solid or color-block test window dragged by the title bar at 600 px/s, screenshots at
+~120/s, the window found in each screenshot). Monitor at 30 Hz (set by the user for the test), smoothing_ms 30. Mean
+brightness of bands 30-150 px outside the window, sRGB 0-255; flicker = rms after removing a 0.2 s moving average:
+
+| fps | renders/s | top / bottom flicker | left / right (leading/trailing) std | flicker |
+|---|---|---|---|---|
+| 15 | 15 | ≤ 0.04 | 6.8 | 3.3 |
+| 30 | 30 | ≤ 0.04 | 6.0 | 1.8 |
+| 60 | 30 | ≤ 0.04 | 14.9 | 3.7 |
+
+- Colors: no flicker above/below the window at any rate, and no dependence on the position (static scan, std 0.02).
+  The color freeze works
+- Leading/trailing sides: the glow is placed where the window was at the last render, so their brightness is a sawtooth
+  at the render rate (glow hidden under the window on the leading side, uncovered on the trailing side). At 15 Hz that
+  is visible flicker
+- The user confirms the leading/trailing sawtooth is what they see
+- fps above the refresh rate (60 on 30 Hz) lags more than fps = refresh: renders 30/s, but only 15 captured frames/s.
+  Cause 1 (fixed): windows were tracked only with a captured frame. The presents keep the loop behind, the
+  acquire gives up (timeout 0) before DWM composes, and every other render used the old rects (counted: 30 of ~60
+  renders/2 s; 0 at fps 30). Now windows are also tracked when a render is due without a frame: 0 stale renders,
+  flicker 3.6 → 2.4, side std 15 → 12.4
+- Cause 2 (fixed): still worse than fps = refresh (flicker 1.9, std 5.4). With fps above the refresh rate
+  the present queue is always full, so each frame shows one refresh later. The render rate is now capped at the
+  monitor's refresh rate (DisplayConfig target rate, read at build; a mode change rebuilds the worker). fps 60 on 30 Hz
+  afterwards: 30 captures and renders/s, flicker 1.85, side std 6.0, the same as fps 30 (1.98 / 5.4-7.3 between runs)
+
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design
 - Not implemented: battery-saver fps cap

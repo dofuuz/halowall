@@ -34,6 +34,7 @@ public:
         float maxNits = 0;
         float sdrWhiteNits = 80;
         unsigned bitsPerColor = 0;
+        double refreshHz = 0;  // 0: unknown
     };
     const DisplayInfo& Display() const { return display_; }
     // Re-reads the SDR white level. False: the color mode (HDR on/off) changed, rebuild.

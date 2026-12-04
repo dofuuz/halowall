@@ -121,8 +121,8 @@ bool DisplayWorker::Build() {
         output_.right - output_.left, output_.bottom - output_.top, dpiScale_);
     const DesktopCapture::DisplayInfo& di = capture_.Display();
     glow_.sdrWhiteNits = di.sdrWhiteNits;
-    Log("[%d] display: HDR %s, %u bits per color, peak %.0f nits, SDR content white %.0f nits", index_,
-        di.hdr ? "on" : "off", di.bitsPerColor, di.maxNits, di.sdrWhiteNits);
+    Log("[%d] display: %.2f Hz, HDR %s, %u bits per color, peak %.0f nits, SDR content white %.0f nits", index_,
+        di.refreshHz, di.hdr ? "on" : "off", di.bitsPerColor, di.maxNits, di.sdrWhiteNits);
     return true;
 }
 
@@ -167,11 +167,18 @@ void DisplayWorker::Run() {
     unsigned content = 0, uploads = 0, probes = 0, probeHits = 0, renders = 0;
     std::vector<RECT> dirty;
 
+    // Not above the refresh rate: the extra presents only fill the present queue, and every frame then shows one
+    // refresh later (measured on a 30 Hz monitor: fps 60 lagged twice as far behind a dragged window as fps 30).
+    auto renderRate = [&] {
+        const double hz = capture_.Display().refreshHz;
+        return hz > 0 ? std::min<double>(config_.fps, hz) : config_.fps;
+    };
+
     // Render now, then keep rendering for a while so the color smoothing converges. After moves also past the
     // settle time: our own presents keep frames coming, so the resample of the settled window happens.
     auto invalidate = [&](bool moved) {
         pending = true;
-        const double ms = 5.0 * config_.smoothingMs + (moved ? glow_.settleMs + 2 * 1000.0 / config_.fps : 0);
+        const double ms = 5.0 * config_.smoothingMs + (moved ? glow_.settleMs + 2 * 1000.0 / renderRate() : 0);
         settleUntil = std::max(settleUntil, Clock::now() + std::chrono::duration_cast<Clock::duration>(Ms(ms)));
     };
 
@@ -288,7 +295,7 @@ void DisplayWorker::Run() {
         }
 
         // Wait for a new desktop frame, but not past the next render slot or a probe result.
-        const Ms interval(1000.0 / config_.fps);
+        const Ms interval(1000.0 / renderRate());
         UINT timeout = 100;
         if (renderer_.ProbePending()) {
             timeout = 1;
@@ -306,16 +313,18 @@ void DisplayWorker::Run() {
         const bool skipCapture = untilSample > 0 && haveFrame && !forceUpload_;
         bool captured = false, moved = false;
         // Right before a render, so that the glow is drawn with the latest window positions.
-        const auto trackDue = haveFrame && (pending || now < settleUntil)
-                                  ? nextRender
-                                  : lastTrack + std::chrono::duration_cast<Clock::duration>(interval);
+        const bool rendering = haveFrame && (pending || now < settleUntil);
+        const auto trackDue = rendering ? nextRender
+                                        : lastTrack + std::chrono::duration_cast<Clock::duration>(interval);
         if (skipCapture) {
             WaitPrecise(std::min({renderer_.ProbePending() ? 1.0 : 100.0, untilSample, Ms(trackDue - now).count()}));
         } else {
             captured = capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content;
             if (captured) lastSample = Clock::now();
         }
-        if (captured || (skipCapture && Clock::now() >= trackDue - kEarly)) {
+        // Also when a render is due but no frame came in time (fps above the refresh rate: the presents keep the loop
+        // behind, so the acquire gives up before DWM composes): the glow would be drawn where the windows were.
+        if (captured || ((skipCapture || rendering) && Clock::now() >= trackDue - kEarly)) {
             lastTrack = Clock::now();
             moved = tracker_.Update(output_);
             if (moved) {
