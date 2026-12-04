@@ -271,7 +271,9 @@ void Renderer::UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& s
         ctx_->PSSetShaderResources(0, 1, &none);
         // While a window is dragged, the rect we query after a frame arrives is often a few pixels ahead of
         // where DWM drew it in that frame, so its samples land on the wrong pixels (measured: up to ~100 sRGB
-        // levels between frames). Such samples are not used until the window has stood still for settleMs.
+        // levels between frames). Such samples are only blended in slowly until the window has stood still for
+        // settleMs (freezing them instead kept the colors of a window dragged onto another monitor wrong: its first
+        // samples there see only the sliver that is on this screen).
         const ULONGLONG now = GetTickCount64();
         for (int i = 0; i < AMBI_MAX_WINDOWS; ++i)
             samplesSettled_[i] = !slots[i].movedAt || now - slots[i].movedAt >= s.settleMs;
@@ -321,9 +323,12 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         const float boxLength = std::max(2 * spacing, s.inset);
         const float rect[4] = {l, t, r, b};
         // Fresh windows take their samples as they are. Frozen: ghosts, every window during Window Peek (the
-        // capture shows glass) and windows that haven't settled after a move.
-        const bool frozen = slot.gone || s.freezeColors || !samplesSettled_[i];
-        const float alpha = slot.fresh ? 1.0f : frozen ? 0.0f : s.emaAlpha;
+        // capture shows glass). Windows that haven't settled after a move blend in slowly.
+        const bool frozen = slot.gone || s.freezeColors;
+        const float alpha = slot.fresh ? 1.0f
+                            : frozen   ? 0.0f
+                            : samplesSettled_[i] ? s.emaAlpha
+                                                 : std::min(s.moveAlpha, s.emaAlpha);
         const float info[4] = {alpha, slot.presence, s.inset, boxLength};
         memcpy(p.rects[i], rect, sizeof rect);
         memcpy(p.slotInfo[i], info, sizeof info);

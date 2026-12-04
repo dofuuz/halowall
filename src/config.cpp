@@ -29,7 +29,8 @@ constexpr wchar_t kDefaultFile[] =
     L"compression=1.0\r\n"
     L"; color smoothing time constant in ms (0 = none)\r\n"
     L"smoothing_ms=150\r\n"
-    L"; fade time in ms when a window's glow appears or disappears (open, close, minimize; 0 = none)\r\n"
+    L"; fade time in ms when a window's glow appears or disappears (open, close, minimize; 0 = none);\r\n"
+    L"; also how slowly the colors of a moving window follow it\r\n"
     L"fade_ms=200\r\n"
     L"; process names that never glow, comma separated (e.g. obs64.exe, vlc.exe)\r\n"
     L"exclude=\r\n";

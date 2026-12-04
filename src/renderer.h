@@ -12,7 +12,8 @@ struct GlowSettings {
     float compression = 1.0f;  // tone compression of the light (0 = linear)
     float inset = 24;          // how far inside the window edge colors are sampled, px
     float emaAlpha = 1.0f;     // per-render blend factor toward newly sampled edge colors
-    unsigned settleMs = 50;       // edge samples of a window that moved more recently than this are not used
+    float moveAlpha = 1.0f;    // the same for windows that moved within settleMs (slower: their samples are noisy)
+    unsigned settleMs = 50;    // edge samples of a window that moved more recently than this blend at moveAlpha
     float sdrWhiteNits = 80;   // brightness of SDR white in captured HDR (scRGB) frames
     bool expFalloff = false;
     bool freezeColors = false;  // keep every window's edge colors (Window Peek, Snap Layouts: they show our glow)

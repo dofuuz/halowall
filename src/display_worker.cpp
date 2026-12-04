@@ -296,7 +296,7 @@ void DisplayWorker::Run() {
             continue;
         }
 
-        // Samples taken while a window moved were skipped; take a clean one once it has settled.
+        // Samples taken while a window moved were only blended in slowly; take a clean one once it has settled.
         if (resampleAfterMove && now - lastMove >= std::chrono::milliseconds(glow_.settleMs)) {
             resampleAfterMove = false;
             forceUpload_ = true;
@@ -377,6 +377,9 @@ void DisplayWorker::Run() {
             const double stepMs = sinceLast > std::max(100.0, 2 * interval.count()) ? interval.count() : sinceLast;
             glow_.emaAlpha =
                 config_.smoothingMs > 0 ? static_cast<float>(1.0 - std::exp(-stepMs / config_.smoothingMs)) : 1.0f;
+            // Moving windows: their samples are often off by a few px (see Renderer::UploadFrame); fade_ms smooths
+            // them (from 200 ms no flicker is seen, 100 ms leaves a little).
+            glow_.moveAlpha = config_.fadeMs > 0 ? static_cast<float>(1.0 - std::exp(-stepMs / config_.fadeMs)) : 1.0f;
             const float step = config_.fadeMs > 0 ? static_cast<float>(stepMs / config_.fadeMs) : 1.0f;
             bool fading = false;
             for (WindowSlot& s : tracker_.GetMutable()) {

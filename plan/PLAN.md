@@ -151,6 +151,7 @@ tools/make_icon.py            # renders res/app.ico (Pillow + NumPy)
 | M6 product: name (HaloWall), settings window | ✅ done |
 | M7 release: CI/CD, signing, Microsoft Store | 🔶 public under MIT, CI done; release workflow next |
 | M8 low-end GPUs (Intel N100) | ✅ done 2026-12-03; see below |
+| M9 glow of a window dragged to another monitor | ✅ done 2026-12-05; see below |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 
@@ -236,6 +237,32 @@ Steps (one at a time, measured on the N100):
 Not done (user decision, 2026-12-03; the N100 at ~52 fps is good enough):
 - Partial presents: per-window change detection, near region every frame and the whole screen at a lower rate (seam risk)
 - 30 fps when only colors change; lowering the rate automatically on slow GPUs
+
+### M9: glow of a window dragged to another monitor
+Reported 2026-12-03: a window dragged onto another monitor doesn't glow properly there until it stops moving.
+
+Cause (confirmed 2026-12-04 with a build without the freeze, which glows at once): on the new monitor the window gets a
+new slot (`movedAt` = 0, so its first samples count as settled), taken while only a sliver of it is on that monitor
+(`edge_sample_ps` clamps taps to the screen). The next move sets `movedAt` and the freeze (`settleMs` = 50, alpha 0) keeps
+those colors until the window stands still.
+
+Options weighed: carrying the colors over from the old monitor's worker (works, atlas rows are perimeter-relative and
+in normalized linear light, but needs a shared store and readbacks); freezing only after a sample with most of the
+window on the monitor; dimming the glow during drags. Taken: no freeze, slow smoothing instead.
+
+Compare builds (120 Hz, `fps` 60, `smoothing_ms` 0; `build/compare_m9b`):
+- No freeze: flicker during drags is back, though much weaker than when the freeze was added (judged by eye)
+- glow_probe can't tell: its side bands mix color errors with placement errors (the frozen base showed rms 0.13 in one
+  run and 4 in the next at 2000 px/s), so only the user's eye decided
+- Moving windows blend toward their samples with time constant τ instead of freezing: τ 100 ms leaves slight flicker,
+  from τ 200 ms none is seen; a window dragged onto another monitor glows properly (user, 2026-12-05)
+
+Done:
+- Windows that moved within `settleMs` blend with alpha `1 - exp(-step / τ)` (never faster than `smoothing_ms`),
+  τ = `fade_ms` (default 200; 0 = no smoothing while moving). Ghosts, Peek and Snap Layouts stay frozen
+- The config file's comment says `fade_ms` also sets this; the settings window keeps its "Fade" label
+- Checked by eye (user, 2026-12-05): drags to another monitor and within one, Window Peek, Snap Layouts, windows
+  straddling two monitors at rest
 
 ### Glow pulses while a window moves at low fps
 Reported 2026-12-04 with 15 and 20 added to the settings window's fps list: at 15 fps the glow brightens
@@ -330,7 +357,7 @@ only), the rest as in M8; on / log variant:
 
 - **Capture**: Desktop Duplication (one stream per monitor, built-in change detection, no capture border) over Windows.Graphics.Capture. Sampling what is actually visible is enough because the glow only shows on visible desktop
 - **Glow model**: the first version (nearest-edge SDF per pixel at 1/4 res) gave ray/seam patterns and a dark band at window edges → replaced by bloom
-- **Drag flicker** had three causes, fixed in order: sampling a fixed-grid mip (texels moved relative to content), averaging in sRGB before linearizing, and the rect running ahead of the drawn frame (→ 50 ms freeze). Motion-aware smoothing was tried and removed once colors froze during moves
+- **Drag flicker** had three causes, fixed in order: sampling a fixed-grid mip (texels moved relative to content), averaging in sRGB before linearizing, and the rect running ahead of the drawn frame (→ 50 ms freeze; since M9 slow smoothing with τ = `fade_ms` instead). Motion-aware smoothing was tried and removed once colors froze during moves
 - **Window Peek**: a capture fingerprint of our own dithered output was tried and dropped (peeked windows are tinted glass and never match). Freeze only; a fade-out mode was removed (user decision)
 - **HDR output**: FP16 scRGB was built and dropped: same light on screen (within 0.02%), but GPU memory 283 vs 202 MB (4K + 1080p), render 0.22 vs 0.11 ms, brightness-slider lag, and Win+PrintScreen saves its glow 3× too bright (240 / 80). 10-bit with only 1/1023 dither showed banding
 - **Name**: HaloWall; the former name was too close to Philips' "Ambilight" trademark. Internal `AMBI_*` prefixes stay
