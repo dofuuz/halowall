@@ -5,3 +5,4 @@ plan/example.jpg
 *.log
 dist/
 tools/remote/local/
+.venv/
