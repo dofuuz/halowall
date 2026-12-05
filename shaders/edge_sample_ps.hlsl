@@ -67,9 +67,13 @@ float4 main(VsOut i) : SV_Target {
     PerimeterFrame(size.x, size.y, i.pos.x / AMBI_EDGE_SAMPLES, p, along, inward);
 
     // Box: (box length along the edge) x (depth band inset .. 2 * inset), taps on a Fibonacci lattice,
-    // kept inside the inset-shrunk window so corners fold inward and nothing outside the window is read.
+    // kept inside the inset-shrunk window so nothing outside the window is read. Near a corner the box slides
+    // back along its edge to stay whole (clamping its taps instead squeezed them onto a 2 px line).
     const int keepOut = (int)ceil(min(info.z, min(size.x, size.y) * 0.5 - 1));
     const int2 lo = max(keepOut, 0), hi = max(size - 2 - keepOut, lo);
+    // (A box longer than the band's edge is centered on it.)
+    const float2 mid = (lo + hi) * 0.5;
+    p = lerp(p, clamp(p, min(lo + info.w * 0.5, mid), max(hi - info.w * 0.5, mid)), abs(along));
     const int2 last = int2(screenSize) - 1;
     float3 c = 0;
     int n = 0;

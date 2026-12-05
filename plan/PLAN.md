@@ -62,7 +62,7 @@ Frame loop of a worker:
 - Vanished windows stay as ghosts (last rect, frozen colors) until faded out over `fade_ms`; reappearing windows fade back in. A fading window also lets the windows below it shine through
 
 ### Edge sampling (`edge_sample_ps`)
-- Per sample: 256 taps on a Fibonacci lattice in a box (2 × sample spacing, at least `inset`, along the edge) × (`inset` … 2·`inset` deep), each tap the linear-light average of 2×2 pixels, kept inside the window
+- Per sample: 256 taps on a Fibonacci lattice in a box (2 × sample spacing, at least d, along the edge) × (d … 2·d deep), each tap the linear-light average of 2×2 pixels, kept inside the window. d = `inset`, but at most (short side − 2) / 4 so the bands of opposite edges never overlap in small windows. Near a corner the box slides back along its edge to stay whole
 - HDR mode: FP16 scRGB pixels × 80 / SDR white, negatives clipped, highlights above SDR white scaled down to it; the SDR white level and the color mode are polled once a second (a mode change rebuilds the worker)
 - Taps that match the last rendered glow (within 3/255 sRGB) show our wallpaper through the window (not drawn yet,
   fully transparent areas) and are dropped; a sample with no taps left keeps its color (fresh windows: black)
@@ -157,6 +157,7 @@ tools/remote/                 # remote bench on a test PC (bench.py, agent.ps1, 
 | M8 low-end GPUs (Intel N100) | ✅ done 2026-12-03; see below |
 | M9 glow of a window dragged to another monitor | ✅ done 2026-12-05; see below |
 | M10 windows that show our wallpaper through | ✅ done 2026-12-05 (hold); see below |
+| M11 edge sampling geometry: corners, small windows | ✅ done 2026-12-05; see below |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 
@@ -398,6 +399,38 @@ runs measure that one. Test scripts must stop `halowall*` and check that the lau
 
 Known limits: a glow that is still changing (capture lags 1-2 frames) or desktop icons behind the hole can let a
 few samples through.
+
+### M11: edge sampling geometry
+Found 2026-12-05 by re-running `edge_sample_ps`'s math in Python and drawing the pixels it reads
+(scratchpad scripts, not committed). d = `inset` × DPI scale.
+
+Problems:
+1. **Small windows**: the band d … 2d needs a short side of at least 3d + 2. Below that the taps of opposite
+   edges are clamped onto each other; below 2d + 2 `keepOut` shrinks to (short side / 2 − 1) and every sample
+   reads the same strip in the middle. d = 24: a 90×70 window reads a 42×22 box (924 px) for all 128 samples;
+   a 50×40 one 12×2 px. The tracker's 64×64 minimum still hits this at 150% (d = 36: 64 < 74 → a 2 px strip)
+   or with a large `inset`
+2. **Corners**: the part of a box past the corner is clamped onto the line x = d (or y = d): the corner samples
+   (≈ box length / spacing per corner) read a 2 px wide line instead of a box. The shader comment says "corners
+   fold inward", which is not what happens
+
+Design (user, 2026-12-05):
+- 1 → per-window depth: d_w = min(d, (short side − 2) / 4), computed on the CPU into `slotInfo.z`. The bands of
+  opposite edges then never overlap: a 64 px window reads 15.5 … 31 px deep. `DirtyTouchesEdges` keeps the
+  global d (a superset)
+- 2 → the box slides back along its edge near a corner (box center clamped to [lo + L/2, hi − L/2], centered
+  when the box is longer than that): corner samples read a whole box on their own edge, not a line. Two lines
+  in `edge_sample_ps`
+  - Tried first: wrapping the box around the corner along the inner rectangle (a corner sample reads an L of both
+    edges, ~20 shader lines). Simulation as intended, but in the app the user saw little difference against the
+    old build → decision changed to the simpler slide (user, 2026-12-05)
+
+Steps (one at a time, user verifies each, commit on request):
+1. Small windows: `renderer.cpp` d_w ✅ simulated (d = 24 / 36, sizes 64–160: 64×64 at d = 36 reads 1023 px
+   instead of 4)
+2. Corners: slide ✅ simulated; in-app check with `build/compare/` (before = 9f50676, after = working tree;
+   `run-before.cmd` / `run-after.cmd` switch, one instance at a time)
+3. Update §3 Edge sampling
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design

@@ -318,10 +318,11 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         const float r = static_cast<float>(slot.rect.right - origin_.x);
         const float b = static_cast<float>(slot.rect.bottom - origin_.y);
         // Each edge sample averages a window-aligned box: along the edge twice the gap between samples (so
-        // neighbours overlap and nothing in between is missed) but at least `inset`, by the band inset .. 2 * inset
-        // into the window.
+        // neighbours overlap and nothing in between is missed) but at least the depth, by the band depth .. 2 * depth
+        // into the window. Small windows get a shallower band, so the bands of opposite edges never overlap.
+        const float inset = std::min(s.inset, (std::min(r - l, b - t) - 2) / 4);
         const float spacing = 2 * ((r - l) + (b - t)) / AMBI_EDGE_SAMPLES;
-        const float boxLength = std::max(2 * spacing, s.inset);
+        const float boxLength = std::max(2 * spacing, inset);
         const float rect[4] = {l, t, r, b};
         // Fresh windows take their samples as they are. Frozen: ghosts, every window during Window Peek (the
         // capture shows glass). Windows that haven't settled after a move blend in slowly.
@@ -330,7 +331,7 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
                             : frozen   ? 0.0f
                             : samplesSettled_[i] ? s.emaAlpha
                                                  : std::min(s.moveAlpha, s.emaAlpha);
-        const float info[4] = {alpha, slot.presence, s.inset, boxLength};
+        const float info[4] = {alpha, slot.presence, inset, boxLength};
         memcpy(p.rects[i], rect, sizeof rect);
         memcpy(p.slotInfo[i], info, sizeof info);
     }
