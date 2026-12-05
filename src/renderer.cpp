@@ -266,9 +266,11 @@ void Renderer::UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& s
     TimerBegin(upload_);
     if (ID3D11ShaderResourceView* srv = FrameView(frame)) {
         SetParams(slots, s);
+        ID3D11ShaderResourceView* glow = glowSrv_.Get();  // what the wallpaper shows: see-through taps match it
+        ctx_->PSSetShaderResources(1, 1, &glow);
         Pass(samplesRtv_.Get(), kAtlasW, kAtlasH, edgePs_.Get(), srv, nullptr);
-        ID3D11ShaderResourceView* none = nullptr;  // don't keep the captured frame bound
-        ctx_->PSSetShaderResources(0, 1, &none);
+        ID3D11ShaderResourceView* none[2] = {};  // don't keep the captured frame bound; the glow is a target later
+        ctx_->PSSetShaderResources(0, 2, none);
         // While a window is dragged, the rect we query after a frame arrives is often a few pixels ahead of
         // where DWM drew it in that frame, so its samples land on the wrong pixels (measured: up to ~100 sRGB
         // levels between frames). Such samples are only blended in slowly until the window has stood still for
@@ -324,7 +326,7 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         // Fresh windows take their samples as they are. Frozen: ghosts, every window during Window Peek (the
         // capture shows glass). Windows that haven't settled after a move blend in slowly.
         const bool frozen = slot.gone || s.freezeColors;
-        const float alpha = slot.fresh ? 1.0f
+        const float alpha = slot.fresh ? 2.0f  // ema_ps: take as is, see-through samples black
                             : frozen   ? 0.0f
                             : samplesSettled_[i] ? s.emaAlpha
                                                  : std::min(s.moveAlpha, s.emaAlpha);

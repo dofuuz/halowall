@@ -1,10 +1,21 @@
 #include "common.hlsli"
 
 // Samples the window edges of a captured frame: pixel (k, slot) = color just inside window `slot` at
-// perimeter position k (linear light).
+// perimeter position k (linear light). Alpha: share of the taps that show the window itself, not our wallpaper
+// through it (a window that hasn't drawn yet, or a fully transparent area); only those are averaged.
 Texture2D<float4> frame : register(t0);  // captured frame, full resolution: 8-bit sRGB or, in HDR mode, FP16 scRGB
+Texture2D<float4> glow : register(t1);   // last rendered glow, i.e. what the wallpaper shows now
 
 static const int kTaps = 256;  // per edge sample, each averaging 2x2 pixels
+static const float kSeeThrough = 3.0 / 255.0;  // tap matches our wallpaper (sRGB): 8-bit steps + dither + lag
+
+// True if a tap (2x2 average around `center`, linear as LoadLinear gives it) looks like our wallpaper there.
+bool ShowsWallpaper(float3 c, float2 center) {
+    float3 g = saturate(glow.SampleLevel(linearClamp, center / screenSize, 0).rgb);
+    if (hdrOutput) g = pow(g, 2.2);  // composite_ps pre-compensates the HDR mode with this curve
+    float3 d = abs(LinearToSrgb(c) - LinearToSrgb(g));
+    return max(d.r, max(d.g, d.b)) < kSeeThrough;
+}
 
 float3 SrgbToLinear(float3 c) {
     return c <= 0.04045 ? c / 12.92 : pow(abs((c + 0.055) / 1.055), 2.4);
@@ -61,15 +72,17 @@ float4 main(VsOut i) : SV_Target {
     const int2 lo = max(keepOut, 0), hi = max(size - 2 - keepOut, lo);
     const int2 last = int2(screenSize) - 1;
     float3 c = 0;
+    int n = 0;
     [loop] for (int k = 0; k < kTaps; ++k) {
         float u = ((k + 0.5) / kTaps - 0.5) * info.w;
         float v = info.z * (1 + frac(k * 0.6180340));
         int2 q = origin + clamp((int2)floor(p + along * u + inward * v), lo, hi);
         // 2x2 pixels, each linearized before averaging; clamped to the screen for windows partly off it.
-        c += LoadLinear(q, last);
-        c += LoadLinear(q + int2(1, 0), last);
-        c += LoadLinear(q + int2(0, 1), last);
-        c += LoadLinear(q + int2(1, 1), last);
+        float3 t = LoadLinear(q, last) + LoadLinear(q + int2(1, 0), last) + LoadLinear(q + int2(0, 1), last) +
+                   LoadLinear(q + int2(1, 1), last);
+        if (ShowsWallpaper(t / 4, float2(q + 1))) continue;
+        c += t;
+        ++n;
     }
-    return float4(c / (4 * kTaps), 1);
+    return float4(n ? c / (4 * n) : 0, (float)n / kTaps);
 }

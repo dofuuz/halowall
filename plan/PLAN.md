@@ -64,6 +64,8 @@ Frame loop of a worker:
 ### Edge sampling (`edge_sample_ps`)
 - Per sample: 256 taps on a Fibonacci lattice in a box (2 × sample spacing, at least `inset`, along the edge) × (`inset` … 2·`inset` deep), each tap the linear-light average of 2×2 pixels, kept inside the window
 - HDR mode: FP16 scRGB pixels × 80 / SDR white, negatives clipped, highlights above SDR white scaled down to it; the SDR white level and the color mode are polled once a second (a mode change rebuilds the worker)
+- Taps that match the last rendered glow (within 3/255 sRGB) show our wallpaper through the window (not drawn yet,
+  fully transparent areas) and are dropped; a sample with no taps left keeps its color (fresh windows: black)
 - All tap positions are whole pixels relative to the window's top-left corner: a window that only moves reads exactly the same pixels, so dragging can't change its colors
 - While dragging, the rect queried after a frame is often a few px ahead of where DWM drew the window. Samples of a window that moved within the last 50 ms are therefore blended in slowly (time constant `fade_ms`, never faster than `smoothing_ms`); the first frame after it settles is resampled
 
@@ -97,7 +99,8 @@ Frame loop of a worker:
 - Glow doesn't cross monitor boundaries (a monitor's capture only holds its own windows' colors)
 
 ### Known side effects
-- See-through windows (acrylic, transparent terminals) can sample our own glow back (feedback); `exclude` works around it
+- See-through windows (acrylic, transparent terminals) can sample our own glow back (feedback); fully see-through
+  parts are detected (M10), and for the rest, or a glow that drifts while the content changes, `exclude` works around it
 - DRM-protected content is captured black → no glow from that window
 
 ---
@@ -153,6 +156,7 @@ tools/remote/                 # remote bench on a test PC (bench.py, agent.ps1, 
 | M7 release: CI/CD, signing, Microsoft Store | 🔶 public under MIT, CI done; release workflow next |
 | M8 low-end GPUs (Intel N100) | ✅ done 2026-12-03; see below |
 | M9 glow of a window dragged to another monitor | ✅ done 2026-12-05; see below |
+| M10 windows that show our wallpaper through | ✅ done 2026-12-05 (hold); see below |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 
@@ -346,6 +350,54 @@ only), the rest as in M8; on / log variant:
   center scene costs less than feared (+0.6% GPU, captures 15 → 60/s). Captures on the N100 are about half the renders
   (DWM composes late), so the refresh-cap/release fixes don't give one capture per render there
 - RTX: no difference beyond noise; the center scene captures 60 → 120/s, GPU +0.2-0.4%
+
+### M10: windows that show our wallpaper through
+Requested 2026-12-05: a window that has appeared but hasn't drawn yet, or that has fully transparent areas, shows the
+wallpaper as is. Its edge samples then read our own glow and the colors saturate (feedback). Semi-transparent
+windows (acrylic, tinted terminals) mix their own color in and look fine: out of scope. Simple detection only.
+
+Design ("hold"):
+- `edge_sample_ps` also reads the last glow (`glowTex_`, what the wallpaper shows now) and drops taps whose captured
+  color matches it within 3/255 sRGB (HDR mode compares with the composite's `pow(c, 2.2)`). The sample averages the
+  taps left; alpha = their share
+- `ema_ps` blends with `blend × alpha`: see-through samples keep their color, and false matches only hold the color
+  they already have. A fresh window (slot blend 2) takes its samples as they are, see-through parts black (the atlas
+  row may still hold the previous window's colors)
+- HDR mode is not measured
+
+Result: test window 900×600, left 40% red, the rest a color-key hole (`-transparentcolor`),
+other windows minimized; mean sRGB 6 s after it opens:
+
+| | band left of the window | band right of it (beyond the hole) | inside the hole |
+|---|---|---|---|
+| before | 162, 0, 0 | 194, 0, 0 | 255, 0, 0 (saturated) |
+| after | 161, 0, 0 | 4, 5, 3 | 51, 27, 18 (only the red part's glow) |
+
+Variants compared 2026-12-05 (solid test windows, band left of the window, sRGB mean over 3 s):
+
+| window | before / hold | black | black, blend × share | black + fade_ms |
+|---|---|---|---|---|
+| `#202020` | 10.5 | 2.2-10.3 oscillating | 8.1 ±0.4 | 8.1 steady |
+| `#2b2b2b` | 15.5 | 5.4-15.4 oscillating | 12.8 ±0.6 | 12.6 steady |
+| `#e02020`, `#f3f3f3` | 37.3, 104.8 | same | same | same |
+
+- black (see-through taps count as black): the user liked it better than hold, but dark windows flicker. Their edge
+  color is close to their own glow behind them → false match → black → the glow drops → no match → back (~200 ms
+  cycle, with the 1-2 frame capture lag). A single-frame comparison can't tell the two apart
+- Blending by the share of window taps, or fading at `fade_ms`, damps it in the test, and dark windows' glow ends
+  ~20% dimmer (stops at the match boundary). The user still saw some flicker with real apps
+- hold: when the window's content changes, the glow changes, the capture lags, see-through taps don't match for a
+  frame or two and get through; averaged over the few window taps left they weigh a lot, so the color drifts off
+  (user report)
+- A real fix would remember per sample the last captured color and glow (did the capture follow the glow?): state
+  textures, ping-pong, MRT. Too much work for now
+
+Decision (user, 2026-12-05): keep hold; apps whose glow drifts go into `exclude`.
+Mistake made while measuring: HaloWall allows one instance (mutex), and a renamed exe left running made the later
+runs measure that one. Test scripts must stop `halowall*` and check that the launched process is alive.
+
+Known limits: a glow that is still changing (capture lags 1-2 frames) or desktop icons behind the hole can let a
+few samples through.
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design
