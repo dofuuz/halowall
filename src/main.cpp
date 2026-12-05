@@ -124,7 +124,8 @@ App* g_app = nullptr;
 
 bool App::Init(HINSTANCE inst) {
     g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-    if (!configFile_.Open()) Log("config: could not open %%APPDATA%%\\HaloWall (using defaults)");
+    if (configFile_.Open()) Log("config: %ls%ls", configFile_.Path().c_str(), IsPackaged() ? L" (packaged)" : L"");
+    else Log("config: could not open %%APPDATA%%\\HaloWall (using defaults)");
     config_ = configFile_.Load();
     enabled_ = config_.enabled;
 

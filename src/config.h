@@ -23,7 +23,11 @@ struct Config {
 std::vector<std::wstring> ParseExclude(const wchar_t* text);
 std::wstring FormatExclude(const std::vector<std::wstring>& names);
 
-// %APPDATA%\HaloWall\config.ini, created with defaults and watched for edits.
+// True when running from an MSIX package (Microsoft Store).
+bool IsPackaged();
+
+// %APPDATA%\HaloWall\config.ini, created with defaults and watched for edits. Packaged: the same under the
+// package's private AppData folder, starting as a copy of the portable version's file if there is one.
 class ConfigFile {
 public:
     ConfigFile() = default;

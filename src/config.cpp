@@ -1,5 +1,6 @@
 #include "config.h"
 
+#include <appmodel.h>
 #include <shlobj.h>
 #include <algorithm>
 #include <cwchar>
@@ -75,13 +76,39 @@ ConfigFile::~ConfigFile() {
     if (watch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(watch_);
 }
 
+bool IsPackaged() {
+    UINT32 len = 0;
+    return GetCurrentPackageFullName(&len, nullptr) != APPMODEL_ERROR_NO_PACKAGE;
+}
+
+namespace {
+
+std::wstring RoamingAppData(DWORD flags) {
+    PWSTR p = nullptr;
+    std::wstring dir;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, flags, nullptr, &p))) dir = p;
+    CoTaskMemFree(p);
+    return dir;
+}
+
+}  // namespace
+
 bool ConfigFile::Open() {
-    PWSTR appData = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData))) return false;
-    dir_ = std::wstring(appData) + L"\\HaloWall";
-    CoTaskMemFree(appData);
+    // Packaged, AppData writes are redirected into the package's private folder. Use that folder by its real
+    // path, so an outside editor ("Open settings file") and the change watch see the same file.
+    const bool packaged = IsPackaged();
+    const std::wstring appData = RoamingAppData(packaged ? KF_FLAG_RETURN_FILTER_REDIRECTION_TARGET : 0);
+    if (appData.empty()) return false;
+    dir_ = appData + L"\\HaloWall";
     path_ = dir_ + L"\\config.ini";
     CreateDirectoryW(dir_.c_str(), nullptr);
+
+    // First packaged run: start from the portable version's settings, if any. Through the plain AppData path a
+    // packaged app reads its private copy first, then the real file; ours doesn't exist yet, so this is the real one.
+    if (packaged && GetFileAttributesW(path_.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const std::wstring portable = RoamingAppData(0) + L"\\HaloWall\\config.ini";
+        if (_wcsicmp(portable.c_str(), path_.c_str()) != 0) CopyFileW(portable.c_str(), path_.c_str(), TRUE);
+    }
 
     // UTF-16 with BOM, so the profile APIs read and write it as Unicode.
     HANDLE f = CreateFileW(path_.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
