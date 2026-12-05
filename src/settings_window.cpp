@@ -115,6 +115,7 @@ INT_PTR CALLBACK SettingsWindow::DialogProc(HWND h, UINT m, WPARAM w, LPARAM l) 
 INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_INITDIALOG:
+        SetWindowTextW(hwnd_, (std::wstring(L"HaloWall Settings (") + EditionName() + L")").c_str());
         InitControls();
         UpdateControls();
         return TRUE;

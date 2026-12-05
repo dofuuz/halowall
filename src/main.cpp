@@ -3,6 +3,7 @@
 // Debug flags: --log <file>  write periodic stats (frames, GPU time, memory)
 //              --seconds <n> exit automatically after n seconds
 #include <windows.h>
+#include <appmodel.h>
 #include <shellapi.h>
 #include <shellscalingapi.h>
 #include <wtsapi32.h>
@@ -237,6 +238,9 @@ void App::ShowMenu() {
         AppendMenuW(presets, MF_STRING | (current ? MF_CHECKED : MF_UNCHECKED), kCmdPreset0 + i, kPresets[i].label);
     }
     HMENU menu = CreatePopupMenu();
+    const std::wstring title = std::wstring(L"HaloWall " AMBI_VERSION_WSTRING L" (") + EditionName() + L")";
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title.c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (enabled_ ? MF_CHECKED : MF_UNCHECKED), kCmdToggle, L"Ambient light");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"Brightness");
     AppendMenuW(menu, MF_STRING, kCmdSettings, L"Settings...");
@@ -263,7 +267,7 @@ void App::ShowMenu() {
     } else if (cmd == kCmdOpenConfig) {
         ShellExecuteW(nullptr, L"open", configFile_.Path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (cmd == kCmdAutostart) {
-        ToggleAutostart();
+        ToggleAutostart(tray_);
     } else if (cmd == kCmdExit) {
         if (settings_.AskClose()) PostQuitMessage(0);
     } else if (cmd >= kCmdPreset0 && cmd < kCmdPreset0 + std::size(kPresets)) {
@@ -314,6 +318,20 @@ LRESULT CALLBACK App::TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+// Edition of the copy already running, found through its tray window; null while it has none yet.
+const wchar_t* RunningEdition() {
+    const HWND tray = FindWindowW(L"HaloWallTray", nullptr);
+    DWORD pid = 0;
+    if (!tray || !GetWindowThreadProcessId(tray, &pid)) return nullptr;
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return nullptr;
+    UINT32 len = 0;
+    const LONG rc = GetPackageFamilyName(process, &len, nullptr);
+    CloseHandle(process);
+    if (rc == APPMODEL_ERROR_NO_PACKAGE) return L"Portable version";
+    return rc == ERROR_INSUFFICIENT_BUFFER ? L"Store version" : nullptr;
+}
+
 }  // namespace
 
 void Log(const char* fmt, ...) {
@@ -333,16 +351,33 @@ bool LogEnabled() {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
-    HANDLE instance = CreateMutexW(nullptr, TRUE, L"Local\\HaloWall.Instance");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
-
+    const wchar_t* logPath = nullptr;
     double maxSeconds = 0;
+    bool autostartArg = false;
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    for (int i = 1; argv && i + 1 < argc; ++i) {
-        if (!wcscmp(argv[i], L"--log")) g_log = _wfsopen(argv[++i], L"w", _SH_DENYWR);  // readable while running
+    for (int i = 1; argv && i < argc; ++i) {
+        if (!wcscmp(argv[i], kAutostartArg)) autostartArg = true;
+        else if (i + 1 == argc) break;
+        else if (!wcscmp(argv[i], L"--log")) logPath = argv[++i];
         else if (!wcscmp(argv[i], L"--seconds")) maxSeconds = _wtof(argv[++i]);
     }
+
+    // One copy at a time, Store and portable versions together. Started by hand, say which one already runs;
+    // at sign-in (both versions may be set to start) the later one leaves quietly.
+    HANDLE instance = CreateMutexW(nullptr, TRUE, L"Local\\HaloWall.Instance");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (!StartedAtSignIn(autostartArg)) {
+            const wchar_t* running = RunningEdition();
+            const std::wstring text = std::wstring(L"HaloWall is already running") +
+                                      (running ? std::wstring(L" (") + running + L")" : std::wstring()) +
+                                      L".\nIts icon is in the notification area of the taskbar.";
+            MessageBoxW(nullptr, text.c_str(), L"HaloWall", MB_ICONINFORMATION);
+        }
+        LocalFree(argv);
+        return 0;
+    }
+    if (logPath) g_log = _wfsopen(logPath, L"w", _SH_DENYWR);  // readable while running
     LocalFree(argv);
 
     App app;

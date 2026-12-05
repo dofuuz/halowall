@@ -81,6 +81,10 @@ bool IsPackaged() {
     return GetCurrentPackageFullName(&len, nullptr) != APPMODEL_ERROR_NO_PACKAGE;
 }
 
+const wchar_t* EditionName() {
+    return IsPackaged() ? L"Store version" : L"Portable version";
+}
+
 namespace {
 
 std::wstring RoamingAppData(DWORD flags) {

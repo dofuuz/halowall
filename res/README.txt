@@ -38,7 +38,20 @@ Notes
 - Content protected against capture (e.g. some video players and streaming
   sites) cannot be seen by the app, so those windows give no light.
 
+Store and portable versions
+---------------------------
+HaloWall comes as a portable zip and from the Microsoft Store. The tray menu
+and the settings window say which one is running. They are separate installs:
+- Only one runs at a time. Starting the other one shows a message.
+- The Store version keeps its own settings. On its first run it copies the
+  portable version's config.ini, if there is one; after that they are apart.
+- Each has its own "Start with Windows". Turn on only one of them: with both
+  on, either may be the one that starts. Turning on the Store version's tells
+  you if the portable one is on too.
+
 Removing it
 -----------
 1. Tray menu: uncheck "Start with Windows" if you checked it, then Exit.
 2. Delete halowall.exe and the folder %APPDATA%\HaloWall.
+The Store version is removed like any Store app (Settings -> Apps); its
+settings go with it.

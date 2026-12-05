@@ -25,6 +25,8 @@ std::wstring FormatExclude(const std::vector<std::wstring>& names);
 
 // True when running from an MSIX package (Microsoft Store).
 bool IsPackaged();
+// L"Store version" or L"Portable version", for the tray menu and settings window.
+const wchar_t* EditionName();
 
 // %APPDATA%\HaloWall\config.ini, created with defaults and watched for edits. Packaged: the same under the
 // package's private AppData folder, starting as a copy of the portable version's file if there is one.
