@@ -17,6 +17,7 @@
 #include <memory>
 #include <vector>
 
+#include "autostart.h"
 #include "config.h"
 #include "display_worker.h"
 #include "log.h"
@@ -40,29 +41,8 @@ constexpr Preset kPresets[] = {{L"Low", L"0.6", 0.6f}, {L"Normal", L"1.0", 1.0f}
 // GUID_CONSOLE_DISPLAY_STATE (defined here to avoid pulling in initguid.h)
 constexpr GUID kDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
-constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"HaloWall";
-
 FILE* g_log = nullptr;
 UINT g_taskbarCreated = 0;
-
-bool AutostartEnabled() {
-    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) ==
-           ERROR_SUCCESS;
-}
-
-void SetAutostart(bool on) {
-    if (!on) {
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue);
-        return;
-    }
-    wchar_t path[MAX_PATH];
-    const DWORD len = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    if (len == 0 || len == MAX_PATH) return;
-    std::wstring command = L"\"" + std::wstring(path) + L"\"";
-    RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, REG_SZ, command.c_str(),
-                    static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
-}
 
 // Monitor layout (position, size, DPI); workers are rebuilt whenever it changes.
 struct MonitorInfo {
@@ -261,8 +241,9 @@ void App::ShowMenu() {
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"Brightness");
     AppendMenuW(menu, MF_STRING, kCmdSettings, L"Settings...");
     AppendMenuW(menu, MF_STRING, kCmdOpenConfig, L"Open settings file");
-    AppendMenuW(menu, MF_STRING | (AutostartEnabled() ? MF_CHECKED : MF_UNCHECKED), kCmdAutostart,
-                L"Start with Windows");
+    const AutostartState autostart = GetAutostart();
+    AppendMenuW(menu, MF_STRING | (autostart.on ? MF_CHECKED : MF_UNCHECKED) | (autostart.locked ? MF_GRAYED : 0),
+                kCmdAutostart, L"Start with Windows");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdExit, L"Exit");
 
@@ -282,7 +263,7 @@ void App::ShowMenu() {
     } else if (cmd == kCmdOpenConfig) {
         ShellExecuteW(nullptr, L"open", configFile_.Path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (cmd == kCmdAutostart) {
-        SetAutostart(!AutostartEnabled());
+        ToggleAutostart();
     } else if (cmd == kCmdExit) {
         if (settings_.AskClose()) PostQuitMessage(0);
     } else if (cmd >= kCmdPreset0 && cmd < kCmdPreset0 + std::size(kPresets)) {
