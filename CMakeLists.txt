@@ -61,3 +61,30 @@ add_custom_target(dist
   DEPENDS halowall
   COMMENT "Packaging ${DIST_DIR}/${DIST_NAME}.zip"
   VERBATIM)
+
+# Microsoft Store: cmake --build <dir> --target package  ->  <dir>/package/ (loose layout, for
+# Add-AppxPackage -Register) and an unsigned dist/halowall-<version>-x64.msix (the Store signs it).
+# Package identity, as Partner Center gives it.
+set(PKG_NAME "KEUMMyungchul.HaloWall")
+set(PKG_PUBLISHER "CN=FB69CC5C-406B-44DE-8E50-EC2F83D0D0A7")
+set(PKG_PUBLISHER_NAME "KEUM Myungchul")
+find_program(MAKEAPPX makeappx)
+find_program(MAKEPRI makepri)
+if(MAKEAPPX AND MAKEPRI)
+  configure_file(res/AppxManifest.xml.in ${CMAKE_BINARY_DIR}/AppxManifest.xml @ONLY)
+  set(PKG_DIR ${CMAKE_BINARY_DIR}/package)
+  set(MSIX ${DIST_DIR}/halowall-${PROJECT_VERSION}-x64.msix)
+  add_custom_target(package
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${PKG_DIR} ${MSIX}
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/res/package ${PKG_DIR}
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:halowall> ${CMAKE_BINARY_DIR}/AppxManifest.xml
+            ${CMAKE_SOURCE_DIR}/res/README.txt ${PKG_DIR}/
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/LICENSE ${PKG_DIR}/LICENSE.txt
+    COMMAND ${MAKEPRI} new /pr ${PKG_DIR} /cf ${CMAKE_SOURCE_DIR}/res/priconfig.xml /mn ${PKG_DIR}/AppxManifest.xml
+            /of ${PKG_DIR}/resources.pri /o
+    COMMAND ${MAKEAPPX} pack /d ${PKG_DIR} /p ${MSIX} /o
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    DEPENDS halowall ${CMAKE_SOURCE_DIR}/res/AppxManifest.xml.in
+    COMMENT "Packaging ${MSIX}"
+    VERBATIM)
+endif()

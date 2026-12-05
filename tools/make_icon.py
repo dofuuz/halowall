@@ -1,4 +1,5 @@
-"""Draws res/app.ico: a dark window with a colorful glow around it, rendered separately at each icon size.
+"""Draws res/app.ico and the MSIX logos in res/package/: a dark window with a colorful glow around it,
+rendered separately at each size.
 
 Usage: python tools/make_icon.py   (needs Pillow and NumPy)
 """
@@ -9,6 +10,14 @@ import numpy as np
 from PIL import Image
 
 SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+# MSIX logos (file name -> size). The icon has a transparent margin of its own, so tiles use it as is.
+# targetsize-N: taskbar, Start list and Explorer; altform-unplated: the same without the accent-colored plate.
+PACKAGE = {f'Square44x44Logo.scale-{s}.png': n for s, n in [(100, 44), (200, 88)]}
+for n in [16, 24, 32, 48, 256]:
+    PACKAGE[f'Square44x44Logo.targetsize-{n}.png'] = n
+    PACKAGE[f'Square44x44Logo.targetsize-{n}_altform-unplated.png'] = n
+PACKAGE.update({f'Square150x150Logo.scale-{s}.png': n for s, n in [(100, 150), (200, 300)]})
+PACKAGE.update({f'StoreLogo.scale-{s}.png': n for s, n in [(100, 50), (200, 100)]})
 SUPERSAMPLE = 4
 
 
@@ -59,6 +68,15 @@ def main() -> None:
     path = os.path.join(root, 'res', 'app.ico')
     images[-1].save(path, format='ICO', sizes=[(s, s) for s in SIZES], append_images=images[:-1])
     print('wrote', path)
+
+    out = os.path.join(root, 'res', 'package')
+    os.makedirs(out, exist_ok=True)
+    cache = {s: im for s, im in zip(SIZES, images)}
+    for name, n in PACKAGE.items():
+        if n not in cache:
+            cache[n] = render(n)
+        cache[n].save(os.path.join(out, name), format='PNG')
+    print('wrote', len(PACKAGE), 'logos to', out)
 
 
 if __name__ == '__main__':
