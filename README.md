@@ -11,7 +11,7 @@ A Windows desktop wallpaper that makes the area around each window glow in that 
 .\build.cmd                                   # Release (.\build.cmd Debug), runs vcvars64.bat internally
 .\build.cmd Release dist                      # portable zip: dist\halowall-<version>-win64.zip
 .\build\Release\halowall.exe                  # tray icon: right-click for the menu, double-click for settings
-.\build\Release\halowall.exe --log stats.log --seconds 20   # debug: stats log (GPU time, memory, edge-sample luma), auto-exit
+.\build\Release\halowall.exe --log stats.log --seconds 20   # debug: stats log (frame counts, GPU time, memory), auto-exit
 ```
 
 ## License

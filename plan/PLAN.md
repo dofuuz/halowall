@@ -29,7 +29,7 @@ main thread: tray, config.ini watch, lock / display-off notifications, monitor l
 
 Renderer
   upload:  edge samples   full-res frame, 128 window-aligned samples per window → samples [128 × 32 slots]
-  render:  EMA            samples → atlas (per-slot blend: fresh 1, frozen 0, otherwise smoothing_ms)
+  render:  EMA            samples → atlas (per-slot blend: fresh 1, frozen 0, moving `fade_ms`, otherwise `smoothing_ms`)
            emit           windows as light sources, 1/8 res + 32-texel margin, front-to-back analytic coverage
            blur           GenerateMips, then a separable Gaussian (σ = 2 texels) on each level the weights use
            glow           weighted sum of levels (B-spline upsampling), × intensity, tone compression, 1/4 res
@@ -65,11 +65,11 @@ Frame loop of a worker:
 - Per sample: 256 taps on a Fibonacci lattice in a box (2 × sample spacing, at least `inset`, along the edge) × (`inset` … 2·`inset` deep), each tap the linear-light average of 2×2 pixels, kept inside the window
 - HDR mode: FP16 scRGB pixels × 80 / SDR white, negatives clipped, highlights above SDR white scaled down to it; the SDR white level and the color mode are polled once a second (a mode change rebuilds the worker)
 - All tap positions are whole pixels relative to the window's top-left corner: a window that only moves reads exactly the same pixels, so dragging can't change its colors
-- While dragging, the rect queried after a frame is often a few px ahead of where DWM drew the window. Samples of a window that moved within the last 50 ms are therefore not used (colors frozen); the first frame after it settles is resampled
+- While dragging, the rect queried after a frame is often a few px ahead of where DWM drew the window. Samples of a window that moved within the last 50 ms are therefore blended in slowly (time constant `fade_ms`, never faster than `smoothing_ms`); the first frame after it settles is resampled
 
 ### Bloom (`emit_ps`, `blur_ps`, `glow_ps`)
 - The whole window interior emits the color of its nearest edge point (saturation applied there), so the glow is continuous across the edge and light from neighbouring windows blends
-- Level weights are fitted on the CPU when `radius` changes: non-negative least squares so that a straight edge fades like `1/(1+x²)` (inverse square) over 0–6 radii, weighted toward the dim tail
+- Level weights are fitted on the CPU when `radius` changes: non-negative least squares so that a straight edge fades like `1/(1+x²)` (inverse square), cut smoothly to 0 between 2.5 and 4 radii (fitted over 0–6 radii), weighted toward the dim tail
 - Tone compression `c / (1 + k · luma(c))` keeps hue and stops bright windows and overlaps from blowing out
 - Small windows glow weaker and shorter (little emitting area; accepted)
 
@@ -114,7 +114,7 @@ Frame loop of a worker:
 | `saturation` | 1.2 | Color saturation boost |
 | `compression` | 1.0 | Tone compression of bright light (0 = linear) |
 | `smoothing_ms` | 150 | Color smoothing time constant (0 = off) |
-| `fade_ms` | 200 | Glow fade when a window appears/disappears (0 = off) |
+| `fade_ms` | 200 | Glow fade when a window appears/disappears; also the color smoothing time constant of moving windows (0 = off) |
 | `exclude` | (empty) | Process names that never glow, comma-separated |
 
 Start with Windows: HKCU `Run` value `HaloWall` (quoted exe path), toggled from the tray.
@@ -136,6 +136,8 @@ src/wallpaper_host.*          # wallpaper-layer child window
 src/settings_window.*         # settings dialog (template in res/app.rc.in, IDs in src/resource.h)
 src/config.*                  # INI read, defaults, change watch
 tools/make_icon.py            # renders res/app.ico (Pillow + NumPy)
+tools/glow_probe.py           # glow steadiness of a dragged test window, from screenshots
+tools/remote/                 # remote bench on a test PC (bench.py, agent.ps1, setup_target.ps1)
 ```
 
 ---
@@ -295,7 +297,7 @@ brightness of bands 30-150 px outside the window, sRGB 0-255; flicker = rms afte
 
 ### Render loop: one capture per render
 User decision 2026-12-04: drop the 50 ms sampling limit of slow GPUs and simplify the loop. Three clocks (render due
-time, sample interval, track due time) needed `skipCapture`, the acquire timeout arithmetic, `kEarly` and the
+time, sample interval, track due time) needed `skipCapture`, the acquire timeout arithmetic and the
 track-without-frame exception; cause 1 above came from them drifting apart.
 
 Done:
@@ -305,7 +307,7 @@ Done:
   frame, if any), track, upload as above, render, present. Messages and wake events during the wait go round the loop
 - Removed: slow-GPU votes and `SlowGpu()`, render timer outside `--log`, `kSlowSampleInterval`, `lastSample` /
   `sampleInterval` / `skipCapture`, `trackDue`, the acquire timeout arithmetic
-- Kept: due-time grid, refresh-rate cap, high-resolution timer (an acquire timeout waits on the 15.6 ms tick), dirty
+- Kept: due-time grid (a render may start `kEarly` = 1 ms before it is due, was 2 ms), refresh-rate cap, high-resolution timer (an acquire timeout waits on the 15.6 ms tick), dirty
   edge filter and probe, resample after moves, Peek, new windows sampled at once
 - Fully frame-driven rendering (render per captured frame) was not taken: our own presents make frames, fps below the
   refresh rate still needs a timer. `Present(N)` pacing would round fps to refresh / N
@@ -326,7 +328,7 @@ after the upload; captures = renders. glow_probe, flicker rms of the sides (run-
 - Static desktop, with and without a window: 0 renders, 0 captures
 - Idle (not rendering) captures follow the desktop again, at up to the refresh rate (before: at most the render rate),
   e.g. a video inside a window on a 120 Hz monitor with fps 60. Only the dirty-rect test runs on them
-- Not checked yet: Peek, drags by eye
+- Peek and drags were checked by eye with M9 (2026-12-05)
 
 Bench (agent.ps1, default settings, one run each; before = e68d00f, after = this loop). halo/DWM fps from PresentMon (N100
 only), the rest as in M8; on / log variant:
