@@ -303,7 +303,7 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     p.screenSize[1] = static_cast<float>(height_);
     p.intensity = s.intensity;
     p.saturation = s.saturation;
-    p.compression = s.compression;
+    p.compression = std::exp2(s.compression) - 1;  // exponential: each step of 1 doubles k + 1
     p.hdrOutput = hdr_;
     p.scRgbScale = frameScRgb_ ? 80 / s.sdrWhiteNits : 0;
     memcpy(p.levelWeights, levelWeights_, sizeof levelWeights_);

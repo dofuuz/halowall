@@ -9,7 +9,7 @@ struct GlowSettings {
     float radius = 140;        // falloff distance, px
     float intensity = 1.0f;
     float saturation = 1.2f;
-    float compression = 1.0f;  // tone compression of the light (0 = linear)
+    float compression = 1.0f;  // tone compression of window colors, log2(k + 1) (0 = linear)
     float inset = 24;          // how far inside the window edge colors are sampled, px
     float emaAlpha = 1.0f;     // per-render blend factor toward newly sampled edge colors
     float moveAlpha = 1.0f;    // the same for windows that moved within settleMs (slower: their samples are noisy)

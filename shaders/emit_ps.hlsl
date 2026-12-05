@@ -50,6 +50,11 @@ float4 main(VsOut i) : SV_Target {
         }
         e *= 0.25;
         e = max(lerp(dot(e, kLuma).xxx, e, saturation), 0);
+        // Tone compression of the window's color, before the blur, so its whole glow (tail included) scales.
+        // Anchored at middle gray: a color of that luminance keeps it, brighter ones are dimmed and dimmer ones
+        // lifted, all toward it as compression grows. Intensity comes after it, so it scales every color alike.
+        const float kMidGray = 0.18;  // linear luminance (sRGB ~118)
+        e *= intensity * (1 + compression * kMidGray) / (1 + compression * dot(e, kLuma));
         c += e * coverage * (1 - covered);
         covered += coverage * (1 - covered);
         if (covered > 0.999) break;

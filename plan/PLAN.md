@@ -30,9 +30,9 @@ main thread: tray, config.ini watch, lock / display-off notifications, monitor l
 Renderer
   upload:  edge samples   full-res frame, 128 window-aligned samples per window → samples [128 × 32 slots]
   render:  EMA            samples → atlas (per-slot blend: fresh 1, frozen 0, moving `fade_ms`, otherwise `smoothing_ms`)
-           emit           windows as light sources, 1/8 res + 32-texel margin, front-to-back analytic coverage
+           emit           windows as light sources (tone compression, × intensity), 1/8 res + 32-texel margin, front-to-back analytic coverage
            blur           GenerateMips, then a separable Gaussian (σ = 2 texels) on each level the weights use
-           glow           weighted sum of levels (B-spline upsampling), × intensity, tone compression, 1/4 res
+           glow           weighted sum of levels (B-spline upsampling), 1/4 res
            composite      bilinear upscale, sRGB encode, dither → back buffer at 1/2 res (B8G8R8A8; 10-bit in HDR mode), scaled up by DWM
 ```
 
@@ -72,7 +72,7 @@ Frame loop of a worker:
 ### Bloom (`emit_ps`, `blur_ps`, `glow_ps`)
 - The whole window interior emits the color of its nearest edge point (saturation applied there), so the glow is continuous across the edge and light from neighbouring windows blends
 - Level weights are fitted on the CPU when `radius` changes: non-negative least squares so that a straight edge fades like `1/(1+x²)` (inverse square), cut smoothly to 0 between 2.5 and 4 radii (fitted over 0–6 radii), weighted toward the dim tail
-- Tone compression `c / (1 + k · luma(c))` keeps hue and stops bright windows and overlaps from blowing out
+- Tone compression of each window's color before the blur, `c · (1 + 0.18k) / (1 + k · luma(c))` with k = 2^`compression` − 1: evens brightness out toward middle gray, keeps hue, and scales the whole glow, tail included (compressing after the blur only dimmed the bright core, not the reach)
 - Small windows glow weaker and shorter (little emitting area; accepted)
 
 ### Window Peek and Snap Layouts
@@ -115,7 +115,7 @@ Frame loop of a worker:
 | `radius` | 140 | Glow spread, px at 100% scaling |
 | `inset` | 24 | Sampling depth inside the edge, px at 100% |
 | `saturation` | 1.2 | Color saturation boost |
-| `compression` | 1.0 | Tone compression of bright light (0 = linear) |
+| `compression` | 1.0 | Tone compression of window colors, 0–6: k = 2^value − 1 (0 = linear) |
 | `smoothing_ms` | 150 | Color smoothing time constant (0 = off) |
 | `fade_ms` | 200 | Glow fade when a window appears/disappears; also the color smoothing time constant of moving windows (0 = off) |
 | `exclude` | (empty) | Process names that never glow, comma-separated |
@@ -158,6 +158,7 @@ tools/remote/                 # remote bench on a test PC (bench.py, agent.ps1, 
 | M9 glow of a window dragged to another monitor | ✅ done 2026-12-05; see below |
 | M10 windows that show our wallpaper through | ✅ done 2026-12-05 (hold); see below |
 | M11 edge sampling geometry: corners, small windows | ✅ done 2026-12-05; see below |
+| M12 tone compression of window colors | ✅ done 2026-12-05; see below |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 
@@ -431,6 +432,22 @@ Steps (one at a time, user verifies each, commit on request):
 2. Corners: slide ✅ simulated; in-app check with `build/compare/` (before = 9f50676, after = working tree;
    `run-before.cmd` / `run-after.cmd` switch, one instance at a time)
 3. Update §3 Edge sampling
+
+### M12: tone compression of window colors
+User, 2026-12-05: white glows reach much farther than dark ones (like real light); the gap should be smaller,
+with a stronger `compression` than before.
+
+- The blur is linear: every color fades by the same ratio to its own edge brightness, and a dim one drops below
+  what shows on black sooner. Compressing after the blur (as before) dims the bright core but not the tail, so it
+  can't change the reach; blurring in a gamma space doesn't either
+- Done: `emit_ps` compresses each window's color before the blur, so its whole glow scales, anchored at middle
+  gray: color · (1 + k·m) / (1 + k · luma), m = 0.18 (linear). Brighter colors are dimmed and dimmer ones lifted,
+  all toward m; `intensity` multiplies after it. s = 6: white 1 → 0.19, luma 0.05 → 0.15
+- Setting s = `compression` 0–6 on an exponential scale, k = 2^s − 1 (default 1 → k = 1; 6 → 63). At the
+  default the glow looks close to the old one (white's edge 0.33 → 0.30)
+- Overlapping glows now add up uncompressed (no complaints in the A/B)
+- Untried, if the reach gap still shows: brightness-dependent spread (short/long level weights mixed by the luma
+  of the normalized color, coverage carried in the alpha channel)
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design

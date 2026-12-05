@@ -5,7 +5,7 @@ cbuffer Params : register(b0) {
     float2 screenSize;    // output size in px
     float  intensity;
     float  saturation;
-    float  compression;   // light' = light / (1 + compression * luminance)
+    float  compression;   // k: color' = color * (1 + 0.18k) / (1 + k * luminance), per window before the blur
     float  scRgbScale;    // captured frame is scRGB (HDR mode): factor that makes SDR white 1; 0 = 8-bit sRGB
     uint   windowCount;   // valid entries in zOrder
     uint   hdrOutput;     // 1: HDR mode (10-bit back buffer, see composite_ps)

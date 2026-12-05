@@ -30,7 +30,7 @@ constexpr Slider kSliders[] = {
     {IDC_RADIUS, L"radius", &Config::radius, 10, 500, 5, L"%.0f px"},
     {IDC_INSET, L"inset", &Config::inset, 2, 100, 1, L"%.0f px"},
     {IDC_SATURATION, L"saturation", &Config::saturation, 0, 3, 0.05, L"%.2f"},
-    {IDC_COMPRESSION, L"compression", &Config::compression, 0, 5, 0.1, L"%.1f"},
+    {IDC_COMPRESSION, L"compression", &Config::compression, 0, 6, 0.1, L"%.1f"},
     {IDC_SMOOTHING, L"smoothing_ms", &Config::smoothingMs, 0, 1000, 10, L"%.0f ms"},
     {IDC_FADE, L"fade_ms", &Config::fadeMs, 0, 1000, 10, L"%.0f ms"},
 };

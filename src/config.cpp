@@ -23,7 +23,8 @@ constexpr wchar_t kDefaultFile[] =
     L"inset=24\r\n"
     L"; color saturation boost (1 = as is)\r\n"
     L"saturation=1.2\r\n"
-    L"; tone compression of bright light: light / (1 + compression * light) (0 = linear)\r\n"
+    L"; tone compression of window colors (0-6, 0 = linear): brightness is evened out toward middle gray;\r\n"
+    L"; color * (1 + 0.18 k) / (1 + k * luminance) with k = 2^compression - 1\r\n"
     L"compression=1.0\r\n"
     L"; color smoothing time constant in ms (0 = none)\r\n"
     L"smoothing_ms=150\r\n"
@@ -107,7 +108,7 @@ Config ConfigFile::Load() const {
     c.radius = ReadFloat(p, L"radius", c.radius, 10, 1000);
     c.inset = ReadFloat(p, L"inset", c.inset, 2, 200);
     c.saturation = ReadFloat(p, L"saturation", c.saturation, 0, 3);
-    c.compression = ReadFloat(p, L"compression", c.compression, 0, 10);
+    c.compression = ReadFloat(p, L"compression", c.compression, 0, 6);
     c.smoothingMs = ReadFloat(p, L"smoothing_ms", c.smoothingMs, 0, 5000);
     c.fadeMs = ReadFloat(p, L"fade_ms", c.fadeMs, 0, 5000);
 

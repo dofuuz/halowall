@@ -1,6 +1,7 @@
 #include "common.hlsli"
 
-// Glow field (reduced resolution): weighted sum of the blurred emission levels, then tone compression.
+// Glow field (reduced resolution): weighted sum of the blurred emission levels (intensity and tone
+// compression are applied to each window's color in emit_ps).
 Texture2D<float4> blurred : register(t0);  // AMBI_BLUR_LEVELS mips
 
 // Cubic B-spline filtering from 4 bilinear taps, so magnified coarse levels show no bilinear kinks.
@@ -35,7 +36,5 @@ float4 main(VsOut i) : SV_Target {
         float weight = levelWeights[k >> 2][k & 3];
         if (weight > 0) c += weight * SampleBSpline(uv, k);
     }
-    c *= intensity;
-    c /= 1 + compression * dot(c, kLuma);  // keeps hue; bright windows and overlaps stop blowing out
     return float4(c, 1);
 }

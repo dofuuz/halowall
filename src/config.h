@@ -10,7 +10,7 @@ struct Config {
     float radius = 140;                 // glow spread, px at 100% display scaling
     float inset = 24;                   // sampling depth inside window edges, px at 100%
     float saturation = 1.2f;
-    float compression = 1.0f;           // tone compression of bright light (0 = linear)
+    float compression = 1.0f;           // tone compression of window colors, log2(k + 1) (0 = linear)
     float smoothingMs = 150;            // edge color smoothing time constant (0 = off)
     float fadeMs = 200;                 // fade a window's glow in/out when it appears/disappears (0 = off);
                                         // also the color smoothing time constant of moving windows
