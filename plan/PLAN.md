@@ -584,12 +584,29 @@ Steps (one at a time: build, verify with the user, commit):
    settings window control; an old key is ignored). Kept, now for the content texture: see-through detection
    (M10 `ShowsWallpaper`: our wallpaper is still in the capture), Window Peek / Snap Layouts freezing, fades,
    ghosts. `DirtyTouchesEdges` becomes "touches a window". PLAN §3 edge sampling section rewritten.
-   Done 2026-12-07 (uncommitted, awaiting the user's check): `DirtyTouchesWindow`; `fade_ms` no longer smooths
+   Done 2026-12-07 (4fd39a9): `DirtyTouchesWindow`; `fade_ms` no longer smooths
    moving windows (`moveAlpha` gone); `capture.hlsli` kept for `content_ps`
 3. **Upload cost.** `content_ps` is ~4.1 ms on the N100 at 4K (M13: ~1.4 ms the per-pixel see-through check,
    ~2.7 ms reading and linearizing every pixel). Candidates 1-3 of "N100 GPU: candidates to lower it" (check per
    2×2 or 4×4 block; bilinear taps where one window covers the texel; only dirty rects). Target: upload no
-   dearer than edge mode's
+   dearer than edge mode's.
+   Done 2026-12-08: where one window covers the whole texel, one bilinear tap per 2×2 px (averages in sRGB, not
+   linear: on a desktop screenshot with text the source changes by 0.2% overall, 1/255 per texel at the 99th
+   percentile; 4×4 would be 0.6% / 3/255) and the see-through check per tap, compared in sRGB without a round trip;
+   window borders stay per pixel. Uploads with the same windows and frame format as the last one redo only the
+   dirty rects (scissor, grown to texels; > 8 rects → their bounding box).
+   N100 (now 2560×1600 60 Hz, 26300), variant `log`, step 2 → 2×2 taps → + dirty rects; results `*-m15-s2`,
+   `*-m15-s3taps`, `*-m15-s3dirty`:
+
+| Scene | upload GPU ms | GPU HaloWall | GPU total |
+|---|---|---|---|
+| drag | 2.2 → 0.75 → 0.74 | 18.7 → 10.9 → 11.0% | 83 → 74 → 75% |
+| color | 2.2 → 0.75 → 0.55-0.75 | 17.6 → 11.9 → 10.8% | 85 → 78 → 77% |
+| center | 2.2 → 0.75 → 0.5-0.6 | 19.2 → 12.4 → 11.6% | 78 → 72 → 72% |
+| caret (step 4) | 2.4 → – → 1.0 | 20.9 → – → 16.9% | 62 → – → 63% |
+
+   This PC (RTX 5070 Ti, 4K): upload 0.185 → 0.055 ms. DWM is still most of the GPU; the caret keeps HaloWall
+   rendering at 60 fps (step 4)
 4. **Small changes inside windows** (caret blink, spinners, hover): M13 renders for every visible content texel
    change, and a caret blinking every ~0.5 s keeps it rendering (smoothing time 5 × 150 ms). Measure with a
    caret-blink test; if so, let the probe compare at a coarse level (a blur level the weights use) so changes

@@ -212,6 +212,13 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     smp.MaxLOD = D3D11_FLOAT32_MAX;
     if (FAILED(dev_->CreateSamplerState(&smp, &linearClamp_))) return false;
 
+    D3D11_RASTERIZER_DESC rs{};
+    rs.FillMode = D3D11_FILL_SOLID;
+    rs.CullMode = D3D11_CULL_NONE;
+    rs.DepthClipEnable = TRUE;
+    rs.ScissorEnable = TRUE;
+    if (FAILED(dev_->CreateRasterizerState(&rs, &scissorOn_))) return false;
+
     return SUCCEEDED(dev_->CreateVertexShader(g_fullscreen_vs, sizeof g_fullscreen_vs, nullptr, &fullscreenVs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_emit_ps, sizeof g_emit_ps, nullptr, &emitPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_blur_ps, sizeof g_blur_ps, nullptr, &blurPs_)) &&
@@ -252,13 +259,57 @@ ID3D11ShaderResourceView* Renderer::FrameView(ID3D11Texture2D* frame) {
     return frameSrv_.Get();
 }
 
-void Renderer::UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& slots, const GlowSettings& s) {
+void Renderer::UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& slots, const GlowSettings& s,
+                           const std::vector<RECT>* dirty) {
     TimerBegin(upload_);
     if (ID3D11ShaderResourceView* srv = FrameView(frame)) {
         SetParams(slots, s);
+        // Only the dirty areas need averaging again if the windows and the frame format are the same as last time.
+        UploadKey key;
+        memset(&key, 0, sizeof key);  // compared bytewise, padding included
+        for (int i = 0; i < AMBI_MAX_WINDOWS; ++i) {
+            key.hwnd[i] = slots[i].hwnd;
+            if (slots[i].hwnd) key.rect[i] = slots[i].rect;
+        }
+        key.scRgbScale = frameScRgb_ ? 80 / s.sdrWhiteNits : 0;
+        const bool partial = dirty && contentValid_ && !memcmp(&key, &uploadKey_, sizeof key);
+        uploadKey_ = key;
+        contentValid_ = true;
+
         ID3D11ShaderResourceView* glow = glowSrv_.Get();  // what the wallpaper shows: see-through taps match it
         ctx_->PSSetShaderResources(1, 1, &glow);
-        Pass(contentRtv_.Get(), emitWidth_, emitHeight_, contentPs_.Get(), srv, nullptr);
+        if (!partial) {
+            Pass(contentRtv_.Get(), emitWidth_, emitHeight_, contentPs_.Get(), srv, nullptr);
+        } else {
+            // Each dirty rect grown to whole emission texels; many small ones are merged into their bounding box.
+            constexpr size_t kMaxRects = 8;
+            std::vector<D3D11_RECT> texels;
+            for (const RECT& d : *dirty) {
+                const LONG l = std::max<LONG>(0, (d.left - origin_.x) / AMBI_EMIT_SCALE + AMBI_EMIT_PAD);
+                const LONG t = std::max<LONG>(0, (d.top - origin_.y) / AMBI_EMIT_SCALE + AMBI_EMIT_PAD);
+                const LONG r = std::min<LONG>(emitWidth_, (d.right - origin_.x + AMBI_EMIT_SCALE - 1) / AMBI_EMIT_SCALE +
+                                                              AMBI_EMIT_PAD);
+                const LONG b = std::min<LONG>(emitHeight_, (d.bottom - origin_.y + AMBI_EMIT_SCALE - 1) /
+                                                                AMBI_EMIT_SCALE + AMBI_EMIT_PAD);
+                if (r > l && b > t) texels.push_back({l, t, r, b});
+            }
+            if (texels.size() > kMaxRects) {
+                D3D11_RECT box = texels[0];
+                for (const D3D11_RECT& x : texels) {
+                    box.left = std::min(box.left, x.left);
+                    box.top = std::min(box.top, x.top);
+                    box.right = std::max(box.right, x.right);
+                    box.bottom = std::max(box.bottom, x.bottom);
+                }
+                texels.assign(1, box);
+            }
+            ctx_->RSSetState(scissorOn_.Get());
+            for (const D3D11_RECT& x : texels) {
+                ctx_->RSSetScissorRects(1, &x);
+                Pass(contentRtv_.Get(), emitWidth_, emitHeight_, contentPs_.Get(), srv, nullptr);
+            }
+            ctx_->RSSetState(nullptr);
+        }
         ID3D11ShaderResourceView* none[2] = {};  // don't keep the captured frame bound; the glow is a target later
         ctx_->PSSetShaderResources(0, 2, none);
         // A window that is being moved takes its new colors as they are: its content moves with it, so smoothing

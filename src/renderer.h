@@ -3,6 +3,7 @@
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 #include <optional>
+#include <vector>
 #include "window_tracker.h"
 
 struct GlowSettings {
@@ -28,8 +29,10 @@ public:
     bool Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND target, const RECT& outputRect, bool hdr);
     void Shutdown();
 
-    // Averages the window content of the captured frame (which must stay acquired until this returns).
-    void UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& slots, const GlowSettings& settings);
+    // Averages the window content of the captured frame (which must stay acquired until this returns). With `dirty`
+    // (screen px) only those areas, unless the windows changed since the last upload.
+    void UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& slots, const GlowSettings& settings,
+                     const std::vector<RECT>* dirty = nullptr);
     void Render(const WindowTracker::Slots& slots, const GlowSettings& settings);
     HRESULT Present();
 
@@ -88,6 +91,14 @@ private:
     ComPtr<ID3D11RenderTargetView> contentRtv_, contentSmoothRtv_[2], contentDiffRtv_;
     ComPtr<ID3D11ShaderResourceView> contentSrv_, contentBaseSrv_, contentSmoothSrv_[2], contentDiffSrv_;
     int contentCur_ = 0;
+    // What the content texture was last averaged with: a partial upload needs the same windows and frame format.
+    struct UploadKey {
+        HWND hwnd[AMBI_MAX_WINDOWS];
+        RECT rect[AMBI_MAX_WINDOWS];
+        float scRgbScale;
+    };
+    UploadKey uploadKey_{};
+    bool contentValid_ = false;  // the content texture holds a whole upload made with uploadKey_
     ComPtr<ID3D11Texture2D> tempTex_;        // horizontally blurred levels
     ComPtr<ID3D11RenderTargetView> tempRtvs_[AMBI_BLUR_LEVELS];
     ComPtr<ID3D11ShaderResourceView> tempSrv_;
@@ -103,6 +114,7 @@ private:
     ComPtr<ID3D11Buffer> params_;
     ComPtr<ID3D11Buffer> blurParams_;
     ComPtr<ID3D11SamplerState> linearClamp_;
+    ComPtr<ID3D11RasterizerState> scissorOn_;
     ComPtr<ID3D11VertexShader> fullscreenVs_;
     ComPtr<ID3D11PixelShader> emitPs_;
     ComPtr<ID3D11PixelShader> blurPs_;

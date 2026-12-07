@@ -332,7 +332,7 @@ void DisplayWorker::Run() {
                 ++uploads;
             } else if (DirtyTouchesWindow(dirty, tracker_.Get())) {
                 // Dirty rects also cover our own wallpaper, so they only say "maybe".
-                renderer_.UploadFrame(capture_.Frame(), tracker_.Get(), glow_);
+                renderer_.UploadFrame(capture_.Frame(), tracker_.Get(), glow_, &dirty);
                 haveFrame = probeWanted = true;
                 ++uploads;
             }
