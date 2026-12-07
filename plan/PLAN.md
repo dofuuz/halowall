@@ -159,6 +159,9 @@ tools/remote/                 # remote bench on a test PC (bench.py, agent.ps1, 
 | M10 windows that show our wallpaper through | ✅ done 2026-12-05 (hold); see below |
 | M11 edge sampling geometry: corners, small windows | ✅ done 2026-12-05; see below |
 | M12 tone compression of window colors | ✅ done 2026-12-05; see below |
+| M13 experiment: whole window content as the light source | ✅ measured 2026-12-07 (branch `exp/content-source`); adopted in M15 |
+| M14 spike: per-window capture (WGC) | ⏸ measured 2026-12-07 (branch `exp/wgc-spike`); deferred until Windows 10 is out of servicing |
+| M15 whole windows as the light source, Windows 10 and 11 | 🔶 planned 2026-12-07; see below |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 
@@ -449,6 +452,159 @@ with a stronger `compression` than before.
 - Untried, if the reach gap still shows: brightness-dependent spread (short/long level weights mixed by the luma
   of the normalized color, coverage carried in the alpha channel)
 
+### M13 (experiment): whole window content as the light source
+User, 2026-12-07: instead of edge samples, blur each window's whole content. Built as an A/B switch, not yet a
+decision. Expected costs (before measuring): every content change inside a window renders (edge mode: only the
+edge bands), the glow follows the window's average color rather than its edges, see-through/drag mask errors.
+
+- Switch: `source=content` in config.ini (hidden key, default `edges`; applies on save, so A/B by editing it).
+  Bench: `bench.py run --set "source=content"`
+- Upload (`content_ps`): the frame averaged into an emission-sized texture (8×8 px per texel, linear light), only
+  pixels inside some window rect that don't show our wallpaper (as `edge_sample_ps`); alpha = their share.
+  Edge samples are still taken (window bookkeeping, switching back)
+- Render: `content_ema_ps` smooths it per texel (ping-pong): the topmost window at the texel picks the blend
+  (fresh or moving: as is, frozen: keep, else `smoothing_ms`); a texel whose topmost window changed takes the new
+  color as is; no valid pixels: keeps its color. `emit_ps` reads it instead of the edge atlas, at the texel
+  clamped into the on-screen part of the window (off-screen parts extend the nearest on-screen content)
+- Change detection: dirty rects anywhere inside a window; the probe compares content texels instead of edge samples
+- To compare: look (documents, video, dark/bright windows, drags), N100 bench (scenes idle, drag, color, center)
+
+N100 bench 2026-12-07 (now 1920×1080 60 Hz; variant `on`, edges → content; results `*-m13-edges`, `*-m13-content`):
+
+| Scene | HaloWall fps | DWM fps | GPU total | GPU HaloWall | GPU DWM |
+|---|---|---|---|---|---|
+| idle | – | – | 0 / 0% | 0 / 0% | 0 / 0% |
+| drag | 57 / 54 | 58 / 54 | 86 / 85% | 19 / 32% | 67 / 53% |
+| edge colors change | 58 / 55 | 59 / 55 | 81 / 86% | 21 / 32% | 57 / 52% |
+| only a window's center changes | 0 / 55 | 59 / 55 | 7 / 86% | 0.2 / 35% | 4.5 / 50% |
+
+- As expected: a change in the middle of a window now renders at full rate (GPU 7 → 86%)
+- Upload 1.7 → ~6-7 ms GPU (`content_ps`: 64 loads + 64 glow compares per texel; unoptimized)
+- Screenshots there show no glow (a maximized browser covers that desktop): the look is still to be judged here
+
+N100 again 2026-12-07 after its move to Windows 26300 at 3840×2160 60 Hz (Desktop Duplication, no WGC; exe from
+`exp/content-source`; results `*-m13-4k-edges`, `*-m13-4k-content`). Variant `on`, edges / content:
+
+| Scene | HaloWall fps | GPU total | GPU HaloWall | GPU DWM |
+|---|---|---|---|---|
+| idle | 0 / 0 | 0.1 / 0.3% | 0 / 0.2% | 0 / 0% |
+| drag | 35 / 36 | 86 / 92% | 9 / 19% | 77 / 73% |
+| edge colors change | 39 / 35 | 84 / 89% | 10 / 18% | 69 / 66% |
+| only a window's center changes | 0 / 39 | 8 / 86% | 0 / 21% | 5 / 64% |
+
+- GPU upload per frame ~0.85 → ~5 ms (content). Render GPU times ~20-35 ms in both modes (shared with DWM)
+- Content without the see-through check (`ShowsWallpaper` off in `content_ps`, bench only; `*-m13-4k-content-nowp`):
+  upload ~5.0 → ~3.6 ms, GPU HaloWall 18-21 → 16-17%, total 83-90%. So `content_ps` is ~4.1 ms, ~1.4 ms of it the
+  check; the rest (~2.7 ms) is reading and linearizing every frame pixel
+- PresentMon counts DWM at 0-6 fps with HaloWall on in both modes (60 with it off), unlike on 22631: not looked into
+- With HaloWall off, DWM alone: drag 13-16%, color 17%, center 5%
+
+This PC 2026-12-07 (RTX 5070 Ti, 1920×1080 120 Hz; `agent.ps1` run locally, `exclude=Code.exe` for both modes:
+the test windows' changing boxes lay in VS Code's edge band behind them, so edges mode rendered every frame too).
+GPU total / DWM, variants on and log (GPU % is noisy here):
+
+| Scene | off | edges | content |
+|---|---|---|---|
+| drag | 8 / 4% | 15, 12 / 8, 6% | 14, 15 / 8, 9% |
+| edge colors change | 9 / 3% | 11, 23 / 6, 13% | 20, 23 / 11, 13% |
+| only a window's center changes | 5 / 2% | 11, 7 / 4, 4% (0 renders) | 23, 26 / 13, 14% (120 renders/s) |
+
+- GPU times are small in both modes: upload ~0.2-0.3 ms, render < 0.1 ms. The cost is the renders themselves (DWM)
+
+### M14 (spike): per-window capture with Windows.Graphics.Capture — deferred
+Spike 2026-12-07, branch `exp/wgc-spike` (`spike/wgc_spike.cpp`: tracks windows like HaloWall, captures each with
+WGC or only runs Desktop Duplication, no rendering; full notes and logs in that branch's PLAN).
+**Decision (user, 2026-12-07): not now; use WGC once Windows 10 is out of all servicing (ESU included)**, since its
+useful options need Windows 11 24H2.
+
+What WGC would fix: it hands out each window's own content, so no feedback from our wallpaper (see-through
+windows, Window Peek, Snap Layouts), covered and off-monitor parts are real content, nothing lags while dragging
+(window-local), and per-window dirty rects replace the probe.
+
+Findings:
+- Portable build: borderless capture allowed without a prompt (`RequestAccessAsync(Borderless)` = 4); elevated
+  windows (Task Manager) captured; layered-alpha and Mica windows come out opaque; frame size = extended frame
+  bounds. Packaged: `graphicsCaptureProgrammatic` / `graphicsCaptureWithoutBorder` (uap11) are general-use
+  capabilities, borderless needs the user's consent; the "Screenshots and screen recording" privacy toggle or
+  policy can deny capture. No Store policy against screen capture found
+- 23H2 (22631): every session gets a frame on every composition, changed or not (N100: DWM ~37%). 24H2+ (26300):
+  only changed windows; `DirtyRegions` accurate; `MinUpdateInterval` works; `ReportAndRender` keeps the rest intact
+  and makes DWM copy only the dirty rects
+- N100 at 4K on 26300, capture only, GPU total / DWM:
+
+| Capture | drag | color | center |
+|---|---|---|---|
+| none | 13.4 / 13.4% | 17.0 / 6.5% | 5.0 / 2.3% |
+| Desktop Duplication | 30.6 / 30.6% | 26.9 / 16.5% | 8.0 / 5.3% |
+| WGC | 13.5 / 13.4% | 25.0 / 14.6% | 13.8 / 11.1% |
+| WGC + `ReportAndRender` + 33 ms | 13.4 / 13.4% | 19.7 / 9.3% | 5.8 / 3.2% |
+
+  (`ReportOnly` no gain; `ReportAndRender` or the 30 Hz cap alone in between.) On the RTX 5070 Ti every variant is
+  within noise of no capture
+- Cost of adopting: C++/WinRT, a session per window and monitor, async frames, permission handling (denied →
+  glow off; borderless denied → capture with border), SDK 10.0.26100
+
+### N100 GPU: candidates to lower it (listed 2026-12-07, none tried yet)
+Starting point: N100 bench at 4K / 26300 (M13 tables above): while something changes GPU total 84-92%, DWM 64-77%,
+HaloWall 9-21%; HaloWall 35-39 fps. DWM is most of it, so HaloWall-only savings barely move the fps (the see-through
+check off: −1.4 ms upload, same fps). 1-3 are M15 step 3.
+
+HaloWall side:
+1. `content_ps` see-through check per 2×2 or 4×4 block instead of per pixel (≤ ~1.4 ms)
+2. `content_ps` reads: bilinear taps (2×2 px each, 64 → 16 loads) where one window covers the whole texel, per pixel
+   only on window borders (part of the remaining ~2.7 ms)
+3. Downsample only Desktop Duplication's dirty rects (scissor, grown to the 8 px grid)
+4. Swap chain at 1/4 res (now 1/2; in M8 1/2 cut HaloWall 19 → 12%, DWM unchanged)
+
+DWM side (the bulk):
+5. Find out why PresentMon shows DWM at 0-6 fps with HaloWall on under 26300 (60 with it off; not so on 22631): how
+   our wallpaper swap chain is composed now (composition mode / MPO in PresentMon, GPUView) may explain DWM's cost
+6. (Done: WGC capture cost, M14; deferred)
+7. Lower render rate while dragging (user decision needed)
+8. Swap chain format / alpha mode (now `B8G8R8A8_UNORM` SDR, `R10G10B10A2_UNORM` HDR, `FLIP_DISCARD`, stretch):
+   whether another combination lets DWM put it on an overlay plane; unverified idea
+
+Excluded (tried or closed by the user): partial presents and 30 fps when only colors change (M8, closed),
+blt swap chain (worse), releasing the frame only before the next acquire (no effect); zero-weight levels, 1/2 res
+swap chain, sampling limit and frame pacing are done (M8).
+
+### M15: whole windows as the light source (content only), Windows 10 and 11
+User decisions 2026-12-07: glow with each window's whole content, blurred (M13 `source=content`), as the only
+source: the `source` switch and edge sampling go. WGC per-window capture (M14) deferred: capture stays Desktop
+Duplication. Support widened from Windows 11 to Windows 10 (2004+). Accepted cost: a change inside a window re-renders
+(M13). Branch `content-glow` (from main).
+
+Steps (one at a time: build, verify with the user, commit):
+1. **Bring M13 over** from `exp/content-source` (9415795) onto this branch, the `source` switch still in, so the
+   next steps can be compared against edge mode
+2. **Content only.** Remove the switch and the edge path: `edge_sample_ps`, `ema_ps`, `diff_ps`, the edge atlas
+   and its textures, `PerimeterParam`, the M11 geometry, `slotInfo.zw`, the `inset` setting (config template,
+   settings window control; an old key is ignored). Kept, now for the content texture: see-through detection
+   (M10 `ShowsWallpaper`: our wallpaper is still in the capture), Window Peek / Snap Layouts freezing, fades,
+   ghosts. `DirtyTouchesEdges` becomes "touches a window". PLAN §3 edge sampling section rewritten
+3. **Upload cost.** `content_ps` is ~4.1 ms on the N100 at 4K (M13: ~1.4 ms the per-pixel see-through check,
+   ~2.7 ms reading and linearizing every pixel). Candidates 1-3 of "N100 GPU: candidates to lower it" (check per
+   2×2 or 4×4 block; bilinear taps where one window covers the texel; only dirty rects). Target: upload no
+   dearer than edge mode's
+4. **Small changes inside windows** (caret blink, spinners, hover): M13 renders for every visible content texel
+   change, and a caret blinking every ~0.5 s keeps it rendering (smoothing time 5 × 150 ms). Measure with a
+   caret-blink test; if so, let the probe compare at a coarse level (a blur level the weights use) so changes
+   too small to show in the glow don't render
+5. **Moving windows.** Content texels sit on the screen grid; M13 takes moving windows' samples as is (alpha 1),
+   no longer `fade_ms` smoothing. Check drags by eye and with `tools/glow_probe.py` (pulsing, M3.5/M9), Window Peek,
+   Snap Layouts, a window dragged to another monitor (M9), see-through windows (M10). Fix what shows
+6. **Windows 10.** Minimum Windows 10 2004 (build 19041; user decision 2026-12-07; 22H2 is the only Windows 10
+   still serviced, ESU). Audit 2026-12-07: everything newer already has a fallback or is met by 19041:
+   `DuplicateOutput1` → `DuplicateOutput`, `IDXGIOutput6` / DisplayConfig advanced color and SDR white (1703-1709)
+   fail soft, the high-resolution timer (1803) falls back, the classic wallpaper path (top-level WorkerW) exists,
+   Snap Layouts windows are simply never found, `StartupTask` needs 1607. Changes: Store manifest MinVersion
+   10.0.19041.0, README / PLAN target. No version check in the portable exe. No Windows 10 PC or VM here: check the
+   classic attach by a screenshot from CI (Windows Server 2022, Windows 10 based, WARP): test windows + HaloWall,
+   saved as an artifact
+7. **Measure**: N100 bench `main` vs this branch (idle, drag, color, center, caret if added), this PC A/B by eye
+   (`build/compare`), HDR on this PC
+8. **Docs**: PLAN §1-§5, README, settings window, privacy policy wording if needed
+
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design
 - Not implemented: battery-saver fps cap
@@ -458,7 +614,7 @@ with a stronger `compression` than before.
 
 ## 7. Decisions and Lessons
 
-- **Capture**: Desktop Duplication (one stream per monitor, built-in change detection, no capture border) over Windows.Graphics.Capture. Sampling what is actually visible is enough because the glow only shows on visible desktop
+- **Capture**: Desktop Duplication (one stream per monitor, built-in change detection, no capture border) over Windows.Graphics.Capture. Sampling what is actually visible is enough because the glow only shows on visible desktop. Revisited 2026-12-07 (M14): WGC per window fixes feedback and drag lag and costs less on 24H2+ with `ReportAndRender`, but those options need Windows 11 24H2 → deferred until Windows 10 is out of all servicing (user decision)
 - **Glow model**: the first version (nearest-edge SDF per pixel at 1/4 res) gave ray/seam patterns and a dark band at window edges → replaced by bloom
 - **Drag flicker** had three causes, fixed in order: sampling a fixed-grid mip (texels moved relative to content), averaging in sRGB before linearizing, and the rect running ahead of the drawn frame (→ 50 ms freeze; since M9 slow smoothing with τ = `fade_ms` instead). Motion-aware smoothing was tried and removed once colors froze during moves
 - **Window Peek**: a capture fingerprint of our own dithered output was tried and dropped (peeked windows are tinted glass and never match). Freeze only; a fade-out mode was removed (user decision)
