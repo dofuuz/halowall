@@ -1,4 +1,4 @@
-Portable zip for Windows 11 x64: extract it anywhere and run `halowall.exe` (see `README.txt` inside).
+Portable zip for Windows 10 (2004 or later) and 11, x64: extract it anywhere and run `halowall.exe` (see `README.txt` inside).
 
 **This release is not code-signed.** Windows SmartScreen may warn about it (More info → Run anyway), and Smart App Control, if it is on, may block it. You can check that the file was built from this repository:
 

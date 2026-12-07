@@ -7,8 +7,8 @@ is black.
 
 Requirements
 ------------
-- Windows 11, x64 (developed and tested on Windows 11 24H2 and later).
-  Windows 10 may work but is untested.
+- Windows 10 version 2004 or later, or Windows 11; x64.
+  Developed and tested on Windows 11 24H2 and later; Windows 10 is untested.
 - A GPU with Direct3D 11.
 
 Running

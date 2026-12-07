@@ -2,7 +2,7 @@
 
 A desktop wallpaper for Windows that makes the area around each window glow in that window's content colors, like a TV's bias lighting (reference: `plan/example.jpg`).
 
-- Target: Windows 11 x64 (dev machine 10.0.26300, Insider)
+- Target: Windows 10 2004 (19041) or later and Windows 11, x64 (dev machine 10.0.26300, Insider; no Windows 10 test PC)
 - Fixed decisions: black background with only the glow; every visible window is a light source; multi-monitor; C++20 / Win32 / Direct3D 11 / HLSL, CMake + Ninja with the VS2022 MSVC (no runtime, no dependencies beyond the Windows SDK)
 - Detailed history of each milestone (measurements, rejected approaches) is in the git log; §7 keeps the lessons
 
@@ -635,7 +635,11 @@ Steps (one at a time: build, verify with the user, commit):
    Snap Layouts windows are simply never found, `StartupTask` needs 1607. Changes: Store manifest MinVersion
    10.0.19041.0, README / PLAN target. No version check in the portable exe. No Windows 10 PC or VM here: check the
    classic attach by a screenshot from CI (Windows Server 2022, Windows 10 based, WARP): test windows + HaloWall,
-   saved as an artifact
+   saved as an artifact.
+   Done 2026-12-08: Store MinVersion 10.0.19041.0; README.txt, release notes and §1 name Windows 10 2004+ (Windows
+   10 untested); `app.manifest` already lists the Windows 10 GUID; the exe imports nothing newer. CI runs
+   `.github/screenshot.ps1` after the smoke test (two colored test windows, HaloWall, PNG of the primary screen,
+   artifact `screenshot`); checked locally, not yet on the runner (needs a push)
 7. **Measure**: N100 bench `main` vs this branch (idle, drag, color, center, caret if added), this PC A/B by eye
    (`build/compare`), HDR on this PC
 8. **Docs**: PLAN §1-§5, README, settings window, privacy policy wording if needed
