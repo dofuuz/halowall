@@ -48,16 +48,20 @@ public class TestWindow : Form {
     public Color Body;
     public Rectangle Box;     // a box in the middle that changes in the "center" scene
     public Color BoxColor = Color.Black;
+    public Rectangle Caret;   // a text caret that blinks in the "caret" scene
+    public bool CaretOn;
     public TestWindow(string title, Rectangle r, Color c) {
         Text = title; Body = c; StartPosition = FormStartPosition.Manual; Bounds = r; TopMost = true;
         DoubleBuffered = true;
         Box = new Rectangle(ClientSize.Width * 3 / 8, ClientSize.Height * 3 / 8, ClientSize.Width / 4, ClientSize.Height / 4);
+        Caret = new Rectangle(ClientSize.Width / 8, ClientSize.Height / 8, DeviceDpi * 2 / 96, DeviceDpi * 20 / 96);
     }
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override void OnPaintBackground(PaintEventArgs e) {}
     protected override void OnPaint(PaintEventArgs e) {
         using (var b = new SolidBrush(Body)) e.Graphics.FillRectangle(b, e.ClipRectangle);
         using (var b = new SolidBrush(BoxColor)) e.Graphics.FillRectangle(b, Box);
+        if (CaretOn) e.Graphics.FillRectangle(Brushes.Black, Caret);
     }
 }
 
@@ -97,15 +101,20 @@ public static class Scene {
                 a.Location = new Point(home.X + (int)(area.Width * 0.12 * (1 - Math.Cos(t * 2))), home.Y + (int)(area.Height * 0.10 * Math.Sin(t * 2)));
             else if (name == "color") { a.Body = Hue(t * 3); a.Invalidate(); a.Update(); }
             else if (name == "center") { a.BoxColor = Hue(t * 3); a.Invalidate(a.Box); a.Update(); }
+            else if (name == "caret") {  // blinks like a text caret (530 ms), nothing drawn in between
+                bool on = ((int)(t * 1000) / 530) % 2 == 0;
+                if (on != a.CaretOn) { a.CaretOn = on; a.Invalidate(a.Caret); a.Update(); }
+            }
             else if (name != "idle") throw new ArgumentException("unknown scene " + name);
             Application.DoEvents();
-            // In "idle" a timer-driven step must not keep DWM awake: nothing is drawn, DwmFlush just waits.
-            if (name == "idle") System.Threading.Thread.Sleep(50);
+            // In "idle" and "caret" a timer-driven step must not keep DWM awake: DwmFlush would just wait.
+            if (name == "idle" || name == "caret") System.Threading.Thread.Sleep(name == "idle" ? 50 : 10);
             else Native.DwmFlush();
             ++steps;
         }
         // Same start for every measurement.
-        a.Location = home.Location; a.Body = Color.FromArgb(230, 60, 40); a.BoxColor = Color.Black; a.Invalidate();
+        a.Location = home.Location; a.Body = Color.FromArgb(230, 60, 40); a.BoxColor = Color.Black; a.CaretOn = false;
+        a.Invalidate();
         Application.DoEvents();
         return steps / sw.Elapsed.TotalSeconds;
     }

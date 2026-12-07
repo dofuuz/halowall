@@ -610,7 +610,12 @@ Steps (one at a time: build, verify with the user, commit):
 4. **Small changes inside windows** (caret blink, spinners, hover): M13 renders for every visible content texel
    change, and a caret blinking every ~0.5 s keeps it rendering (smoothing time 5 × 150 ms). Measure with a
    caret-blink test; if so, let the probe compare at a coarse level (a blur level the weights use) so changes
-   too small to show in the glow don't render
+   too small to show in the glow don't render.
+   Done 2026-12-08: confirmed (N100 `caret` scene: 60 fps renders, GPU total 62%; `agent.ps1` scene `caret`, a
+   2×20 px bar at 100% blinking every 530 ms). The content texture now has mips (made after each upload, copied
+   along into the baseline); `content_diff_ps` compares mip `AMBI_PROBE_LEVEL` = 3 (64×64 px blocks), same 2/255
+   threshold. The baseline only moves on renders, so small changes that add up (typing) still render once they
+   show. This PC: caret 0 renders (was 120/s), color / center scenes unchanged
 5. **Moving windows.** Content texels sit on the screen grid; M13 takes moving windows' samples as is (alpha 1),
    no longer `fade_ms` smoothing. Check drags by eye and with `tools/glow_probe.py` (pulsing, M3.5/M9), Window Peek,
    Snap Layouts, a window dragged to another monitor (M9), see-through windows (M10). Fix what shows
