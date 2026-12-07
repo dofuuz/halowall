@@ -618,7 +618,16 @@ Steps (one at a time: build, verify with the user, commit):
    show. This PC: caret 0 renders (was 120/s), color / center scenes unchanged
 5. **Moving windows.** Content texels sit on the screen grid; M13 takes moving windows' samples as is (alpha 1),
    no longer `fade_ms` smoothing. Check drags by eye and with `tools/glow_probe.py` (pulsing, M3.5/M9), Window Peek,
-   Snap Layouts, a window dragged to another monitor (M9), see-through windows (M10). Fix what shows
+   Snap Layouts, a window dragged to another monitor (M9), see-through windows (M10). Fix what shows.
+   2026-12-08, glow_probe drag (600 px/s by the title bar, 4K 120 Hz, flicker rms of the bands, sRGB 0-255):
+   the side facing the motion dipped by 2-3 every few shots (solid window: 0.37 → 0.74 vs main). Cause: renders
+   without a new frame in between use the new rect, and its texels not captured yet were black (`content_ema_ps`
+   takes a texel whose window changed as is). Fix: `emit_ps` clamps its content reads into the window's rect as of
+   the last upload (`contentRects`), the light still covers the current rect. Skipping the edge texels (2 deep)
+   was tried first: no effect, removed. After, two runs each: solid sides main 0.98-1.13 (single-shot outliers in
+   both builds come and go between runs: screenshot timing), M15 0.56-0.71; color blocks top/bottom 0.25 (main
+   0.05-0.08, edge mode smoothed moving windows), sides 2.0-2.1 (main 1.9-2.2).
+   Not checked by script (user's eye): Window Peek, Snap Layouts, a drag onto the other monitor, see-through windows
 6. **Windows 10.** Minimum Windows 10 2004 (build 19041; user decision 2026-12-07; 22H2 is the only Windows 10
    still serviced, ESU). Audit 2026-12-07: everything newer already has a fallback or is met by 19041:
    `DuplicateOutput1` → `DuplicateOutput`, `IDXGIOutput6` / DisplayConfig advanced color and SDR white (1703-1709)

@@ -23,9 +23,10 @@ float4 main(VsOut i) : SV_Target {
         float coverage = overlap.x * overlap.y / (AMBI_EMIT_SCALE * AMBI_EMIT_SCALE) * slotInfo[slot].y;
         if (coverage <= 0) continue;
 
-        // The window's own content at this texel, clamped into its on-screen part (parts off the screen extend the
-        // nearest content on it). A window entirely off the screen has none.
-        float2 slo = max(r.xy, 0), shi = min(r.zw, screenSize);
+        // The window's own content at this texel, clamped into its on-screen part as of the last upload (parts off
+        // the screen, or not captured yet while it moves, extend the nearest content). Entirely off the screen: none.
+        float4 cr = contentRects[slot];
+        float2 slo = max(cr.xy, 0), shi = min(cr.zw, screenSize);
         if (any(shi <= slo)) continue;
         int2 tlo = int2(floor(slo / AMBI_EMIT_SCALE)) + AMBI_EMIT_PAD;
         int2 thi = int2(ceil(shi / AMBI_EMIT_SCALE)) - 1 + AMBI_EMIT_PAD;

@@ -30,6 +30,7 @@ struct alignas(16) GpuParams {
     uint32_t zOrder[AMBI_MAX_WINDOWS];
     float rects[AMBI_MAX_WINDOWS][4];
     float slotInfo[AMBI_MAX_WINDOWS][4];
+    float contentRects[AMBI_MAX_WINDOWS][4];
 };
 static_assert(sizeof(GpuParams) % 16 == 0);
 
@@ -369,6 +370,11 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         const float info[4] = {alpha, slot.presence, 0, 0};
         memcpy(p.rects[i], rect, sizeof rect);
         memcpy(p.slotInfo[i], info, sizeof info);
+        // Where the window was in the last upload: while it moves, renders without a new frame come in between.
+        const RECT& u = contentValid_ && uploadKey_.hwnd[i] == slot.hwnd ? uploadKey_.rect[i] : slot.rect;
+        const float content[4] = {static_cast<float>(u.left - origin_.x), static_cast<float>(u.top - origin_.y),
+                                  static_cast<float>(u.right - origin_.x), static_cast<float>(u.bottom - origin_.y)};
+        memcpy(p.contentRects[i], content, sizeof content);
     }
     D3D11_MAPPED_SUBRESOURCE mapped;
     if (FAILED(ctx_->Map(params_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;

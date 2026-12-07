@@ -14,6 +14,7 @@ cbuffer Params : register(b0) {
     float4 rects[AMBI_MAX_WINDOWS];     // l, t, r, b in output px; r <= l means empty slot
     float4 slotInfo[AMBI_MAX_WINDOWS];  // x: blend toward new colors (1 = none, 0 = frozen, 2 = fresh window),
                                         // y: presence 0..1, zw: unused
+    float4 contentRects[AMBI_MAX_WINDOWS];  // rects as of the last upload (what the content texture shows)
 };
 
 SamplerState linearClamp : register(s0);
