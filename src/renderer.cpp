@@ -179,7 +179,7 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     constexpr DXGI_FORMAT kHalf4 = DXGI_FORMAT_R16G16B16A16_FLOAT;
     if (!MakeTarget(dev_.Get(), smallWidth_, smallHeight_, kHalf4, false, glowTex_, glowRtv_, glowSrv_) ||
         !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, true, emitTex_, emitRtv_, emitSrv_) ||
-        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, true, contentTex_, contentRtv_, contentSrv_) ||
+        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentTex_, contentRtv_, contentSrv_) ||
         !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentSmoothTex_[0], contentSmoothRtv_[0],
                     contentSmoothSrv_[0]) ||
         !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentSmoothTex_[1], contentSmoothRtv_[1],
@@ -191,7 +191,7 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         return false;
     {  // the baseline is only a copy target
         ComPtr<ID3D11RenderTargetView> unused;
-        if (!MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, true, contentBaseTex_, unused, contentBaseSrv_))
+        if (!MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentBaseTex_, unused, contentBaseSrv_))
             return false;
     }
 
@@ -313,9 +313,6 @@ void Renderer::UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& s
         }
         ID3D11ShaderResourceView* none[2] = {};  // don't keep the captured frame bound; the glow is a target later
         ctx_->PSSetShaderResources(0, 2, none);
-        ID3D11RenderTargetView* noRtv = nullptr;  // GenerateMips needs it unbound
-        ctx_->OMSetRenderTargets(1, &noRtv, nullptr);
-        ctx_->GenerateMips(contentSrv_.Get());  // for Probe(); Render() copies them along into the baseline
         // A window that is being moved takes its new colors as they are: its content moves with it, so smoothing
         // would only smear the old position's colors (the texels it now covers held something else).
         const ULONGLONG now = GetTickCount64();

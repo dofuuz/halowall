@@ -41,9 +41,10 @@ Frame loop of a worker:
    high-resolution timer wakes the worker): take the latest accumulated frame if there is one (`Acquire(0)`), enumerate
    the windows (no WinEvent hooks), upload, render. Frames are released right after the upload
 2. Window set or rects changed → render; uploaded at the next captured frame (at once for a new window, dark until then)
-3. Dirty rects touch a window → upload and run a GPU probe (content texels vs. those behind the last glow, 2/255
-   threshold, counted by an occlusion query, no readback). Our own wallpaper is part of the capture, so dirty rects
-   alone would feed back into themselves
+3. Dirty rects touch a window → upload (only those rects if the windows haven't changed) and run a GPU probe (the
+   content texture's 64×64 px blocks vs. those behind the last glow, 2/255 threshold, counted by an occlusion query,
+   no readback). Our own wallpaper is part of the capture, so dirty rects alone would feed back into themselves; the
+   coarse blocks let a blinking caret pass
 4. After a change keep rendering at `fps` (due times on their own grid; colors and fades follow elapsed time) for
    5 × `smoothing_ms` (plus the settle time after moves), then stop
 
@@ -53,7 +54,7 @@ Frame loop of a worker:
 
 ### Wallpaper layer (`wallpaper_host`)
 - `SendMessageTimeout(Progman, 0x052C, 0xD, 1)`, then on 24H2+ (Progman has a WorkerW child): `SetParent(Progman)` and place below `SHELLDLL_DefView`. The flip swap chain works without `WS_EX_LAYERED` (verified on 26300)
-- Classic path (top-level WorkerW after the `SHELLDLL_DefView` host) is kept; attach and capture run in CI (Windows Server 2022, software rendering), how it looks is unchecked
+- Classic path (top-level WorkerW after the `SHELLDLL_DefView` host, Windows 10 and 11 before 24H2) is kept; attach and capture run in CI (Windows Server 2022, software rendering), which also saves a screenshot to check by eye
 - Explorer restart (`TaskbarCreated`) or a lost window → rebuild that worker
 
 ### Window tracking (`window_tracker`)
@@ -62,9 +63,10 @@ Frame loop of a worker:
 - Vanished windows stay as ghosts (last rect, frozen colors) until faded out over `fade_ms`; reappearing windows fade back in. A fading window also lets the windows below it shine through
 
 ### Window content (`content_ps`, `content_ema_ps`, `content_diff_ps`)
-- Every emission texel (8×8 px) averages, in linear light, the pixels that lie inside some window and don't show our wallpaper; alpha = their share of the texel. Texels are on the screen grid, emission-sized (1/8 res + margin)
+- Every emission texel (8×8 px) averages, in linear light, the pixels that lie inside some window and don't show our wallpaper; alpha = their share of the texel. Texels are on the screen grid, emission-sized (1/8 res + margin). Inside a window one bilinear tap per 2×2 px (averaged in sRGB: 0.2% off on text), per pixel on window borders
+- Uploads redo only the dirty rects (scissor) when the windows and the frame format match the last upload; mips of the content texture feed the probe
 - Smoothing per texel (ping-pong): the topmost window there picks the blend; alpha stores which window that was, and a texel that now belongs to another window takes the new color as is. A texel without valid pixels keeps its color
-- `emit_ps` reads each window's light from the texel, clamped into the window's on-screen part (parts off the screen extend the nearest content on it)
+- `emit_ps` reads each window's light from the texel, clamped into the window's on-screen part as of the last upload (parts off the screen, or not captured yet while it moves, extend the nearest content)
 - HDR mode: FP16 scRGB pixels × 80 / SDR white, negatives clipped, highlights above SDR white scaled down to it; the SDR white level and the color mode are polled once a second (a mode change rebuilds the worker)
 - Pixels that match the last rendered glow (within 3/255 sRGB) show our wallpaper through the window (not drawn yet,
   fully transparent areas) and are dropped; a texel with none left keeps its color (fresh windows: black)
@@ -163,7 +165,7 @@ tools/remote/                 # remote bench on a test PC (bench.py, agent.ps1, 
 | M12 tone compression of window colors | ✅ done 2026-12-05; see below |
 | M13 experiment: whole window content as the light source | ✅ measured 2026-12-07 (branch `exp/content-source`); adopted in M15 |
 | M14 spike: per-window capture (WGC) | ⏸ measured 2026-12-07 (branch `exp/wgc-spike`); deferred until Windows 10 is out of servicing |
-| M15 whole windows as the light source, Windows 10 and 11 | 🔶 planned 2026-12-07; see below |
+| M15 whole windows as the light source, Windows 10 and 11 | 🔶 steps 1-8 done 2026-12-08 on branch `content-glow`; awaiting the user's checks by eye (see step 7) |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 
@@ -612,9 +614,10 @@ Steps (one at a time: build, verify with the user, commit):
    caret-blink test; if so, let the probe compare at a coarse level (a blur level the weights use) so changes
    too small to show in the glow don't render.
    Done 2026-12-08: confirmed (N100 `caret` scene: 60 fps renders, GPU total 62%; `agent.ps1` scene `caret`, a
-   2×20 px bar at 100% blinking every 530 ms). The content texture now has mips (made after each upload, copied
-   along into the baseline); `content_diff_ps` compares mip `AMBI_PROBE_LEVEL` = 3 (64×64 px blocks), same 2/255
-   threshold. The baseline only moves on renders, so small changes that add up (typing) still render once they
+   2×20 px bar at 100% blinking every 530 ms). `content_diff_ps` compares the averages of 8×8-texel blocks
+   (`AMBI_PROBE_LEVEL` = 3, 64×64 px), same 2/255 threshold. First built with mips of the content texture: on the
+   N100 `GenerateMips` raised the upload from ~0.6 to 1.3-1.9 ms (peaks 6 ms), so the probe averages the blocks
+   itself. The baseline only moves on renders, so small changes that add up (typing) still render once they
    show. This PC: caret 0 renders (was 120/s), color / center scenes unchanged
 5. **Moving windows.** Content texels sit on the screen grid; M13 takes moving windows' samples as is (alpha 1),
    no longer `fade_ms` smoothing. Check drags by eye and with `tools/glow_probe.py` (pulsing, M3.5/M9), Window Peek,
@@ -641,8 +644,24 @@ Steps (one at a time: build, verify with the user, commit):
    `.github/screenshot.ps1` after the smoke test (two colored test windows, HaloWall, PNG of the primary screen,
    artifact `screenshot`); checked locally, not yet on the runner (needs a push)
 7. **Measure**: N100 bench `main` vs this branch (idle, drag, color, center, caret if added), this PC A/B by eye
-   (`build/compare`), HDR on this PC
-8. **Docs**: PLAN §1-§5, README, settings window, privacy policy wording if needed
+   (`build/compare`), HDR on this PC.
+   2026-12-08, N100 2560×1600 60 Hz, variant `on` / `log`, main (3adddc6, edges) → M15; results `*-m15-main`,
+   `*-m15-final2`:
+
+| Scene | HaloWall fps | GPU total | GPU HaloWall | GPU DWM | upload GPU ms |
+|---|---|---|---|---|---|
+| idle | 0 → 0 | 0 → 0.1% | 0 → 0% | 0 → 0% | – |
+| drag | 57 → 57 | 75 → 76% | 10.6 → 11.0% | 64 → 65% | 0.7 → 0.74 |
+| color | 56 → 55 | 77 → 77% | 11.0 → 11.0% | 62 → 62% | 0.7 → 0.55-0.66 |
+| only a window's center changes | 0 → 57 | 13 → 72% | 0.1 → 12.4% | 9 → 58% | – → 0.55-0.78 |
+| caret | 0 → 0 | 0.3 → 0.5% | 0 → 0.2% | 0.2 → 0.2% | – → 0.1 (dirty rect only) |
+
+   The only change in cost is the accepted one: a change inside a window renders. Not done here: A/B by eye
+   (`build/compare/run-before.cmd` = main, `run-after.cmd` = M15) and HDR (switching HDR is the user's call)
+8. **Docs**: PLAN §1-§5, README, settings window, privacy policy wording if needed.
+   Done 2026-12-08: PLAN §1-§5 describe content only (§2 frame loop, §3 window content); README.txt and release notes
+   name Windows 10; the settings window lost "Edge depth" (step 2); the privacy policy already says "screen content",
+   unchanged
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design
