@@ -13,14 +13,15 @@ set(SHADER_OUT ${CMAKE_BINARY_DIR}/shaders)
 file(MAKE_DIRECTORY ${SHADER_OUT})
 set(SHADER_HEADERS)
 foreach(entry fullscreen_vs:vs_5_0 ema_ps:ps_5_0 edge_sample_ps:ps_5_0 glow_ps:ps_5_0 composite_ps:ps_5_0
-              diff_ps:ps_5_0 emit_ps:ps_5_0 blur_ps:ps_5_0)
+              diff_ps:ps_5_0 emit_ps:ps_5_0 blur_ps:ps_5_0 content_ps:ps_5_0 content_ema_ps:ps_5_0
+              content_diff_ps:ps_5_0)
   string(REPLACE ":" ";" entry ${entry})
   list(GET entry 0 name)
   list(GET entry 1 profile)
   add_custom_command(
     OUTPUT ${SHADER_OUT}/${name}.h
     COMMAND ${FXC} /nologo /O3 /T ${profile} /E main /Vn g_${name} /Fh ${SHADER_OUT}/${name}.h ${SHADER_DIR}/${name}.hlsl
-    DEPENDS ${SHADER_DIR}/${name}.hlsl ${SHADER_DIR}/common.hlsli ${SHADER_DIR}/shared.h
+    DEPENDS ${SHADER_DIR}/${name}.hlsl ${SHADER_DIR}/common.hlsli ${SHADER_DIR}/capture.hlsli ${SHADER_DIR}/shared.h
     VERBATIM)
   list(APPEND SHADER_HEADERS ${SHADER_OUT}/${name}.h)
 endforeach()

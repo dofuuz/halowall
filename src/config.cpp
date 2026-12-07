@@ -144,6 +144,8 @@ Config ConfigFile::Load() const {
     c.fadeMs = ReadFloat(p, L"fade_ms", c.fadeMs, 0, 5000);
 
     wchar_t buf[1024]{};
+    GetPrivateProfileStringW(kSection, L"source", L"edges", buf, 64, p);  // hidden: experiment M13
+    c.contentSource = _wcsicmp(buf, L"content") == 0;
     GetPrivateProfileStringW(kSection, L"exclude", L"", buf, 1024, p);
     c.exclude = ParseExclude(buf);
     return c;

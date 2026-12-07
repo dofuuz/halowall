@@ -7,6 +7,9 @@
 
 #include "blur_ps.h"
 #include "composite_ps.h"
+#include "content_diff_ps.h"
+#include "content_ema_ps.h"
+#include "content_ps.h"
 #include "diff_ps.h"
 #include "edge_sample_ps.h"
 #include "ema_ps.h"
@@ -26,6 +29,8 @@ struct alignas(16) GpuParams {
     float scRgbScale;
     uint32_t windowCount;
     uint32_t hdrOutput;
+    uint32_t contentSource;
+    uint32_t pad0[3];
     float levelWeights[AMBI_MAX_LEVELS];
     uint32_t zOrder[AMBI_MAX_WINDOWS];
     float rects[AMBI_MAX_WINDOWS][4];
@@ -185,9 +190,21 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, DXGI_FORMAT_R8_UNORM, false, diffTex_, diffRtv_, diffSrv_) ||
         !MakeTarget(dev_.Get(), smallWidth_, smallHeight_, kHalf4, false, glowTex_, glowRtv_, glowSrv_) ||
         !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, true, emitTex_, emitRtv_, emitSrv_) ||
+        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentTex_, contentRtv_, contentSrv_) ||
+        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentSmoothTex_[0], contentSmoothRtv_[0],
+                    contentSmoothSrv_[0]) ||
+        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentSmoothTex_[1], contentSmoothRtv_[1],
+                    contentSmoothSrv_[1]) ||
+        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, DXGI_FORMAT_R8_UNORM, false, contentDiffTex_,
+                    contentDiffRtv_, contentDiffSrv_) ||
         !MakeLevels(dev_.Get(), emitWidth_, emitHeight_, kHalf4, tempTex_, tempRtvs_, tempSrv_) ||
         !MakeLevels(dev_.Get(), emitWidth_, emitHeight_, kHalf4, blurTex_, blurRtvs_, blurSrv_))
         return false;
+    {  // the content baseline is only a copy target
+        ComPtr<ID3D11RenderTargetView> unused;
+        if (!MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentBaseTex_, unused, contentBaseSrv_))
+            return false;
+    }
 
     const D3D11_QUERY_DESC qd{D3D11_QUERY_OCCLUSION, 0};
     if (FAILED(dev_->CreateQuery(&qd, &probeQuery_))) return false;
@@ -229,7 +246,10 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
            SUCCEEDED(dev_->CreatePixelShader(g_emit_ps, sizeof g_emit_ps, nullptr, &emitPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_blur_ps, sizeof g_blur_ps, nullptr, &blurPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_glow_ps, sizeof g_glow_ps, nullptr, &glowPs_)) &&
-           SUCCEEDED(dev_->CreatePixelShader(g_composite_ps, sizeof g_composite_ps, nullptr, &compositePs_));
+           SUCCEEDED(dev_->CreatePixelShader(g_composite_ps, sizeof g_composite_ps, nullptr, &compositePs_)) &&
+           SUCCEEDED(dev_->CreatePixelShader(g_content_ps, sizeof g_content_ps, nullptr, &contentPs_)) &&
+           SUCCEEDED(dev_->CreatePixelShader(g_content_ema_ps, sizeof g_content_ema_ps, nullptr, &contentEmaPs_)) &&
+           SUCCEEDED(dev_->CreatePixelShader(g_content_diff_ps, sizeof g_content_diff_ps, nullptr, &contentDiffPs_));
 }
 
 void Renderer::Shutdown() {
@@ -269,6 +289,7 @@ void Renderer::UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& s
         ID3D11ShaderResourceView* glow = glowSrv_.Get();  // what the wallpaper shows: see-through taps match it
         ctx_->PSSetShaderResources(1, 1, &glow);
         Pass(samplesRtv_.Get(), kAtlasW, kAtlasH, edgePs_.Get(), srv, nullptr);
+        if (s.contentSource) Pass(contentRtv_.Get(), emitWidth_, emitHeight_, contentPs_.Get(), srv, nullptr);
         ID3D11ShaderResourceView* none[2] = {};  // don't keep the captured frame bound; the glow is a target later
         ctx_->PSSetShaderResources(0, 2, none);
         // While a window is dragged, the rect we query after a frame arrives is often a few pixels ahead of
@@ -305,6 +326,8 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     p.saturation = s.saturation;
     p.compression = std::exp2(s.compression) - 1;  // exponential: each step of 1 doubles k + 1
     p.hdrOutput = hdr_;
+    p.contentSource = s.contentSource;
+    contentSource_ = s.contentSource;
     p.scRgbScale = frameScRgb_ ? 80 / s.sdrWhiteNits : 0;
     memcpy(p.levelWeights, levelWeights_, sizeof levelWeights_);
     for (uint32_t i = 0; i < AMBI_MAX_WINDOWS; ++i)
@@ -330,6 +353,7 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         const float alpha = slot.fresh ? 2.0f  // ema_ps: take as is, see-through samples black
                             : frozen   ? 0.0f
                             : samplesSettled_[i] ? s.emaAlpha
+                            : s.contentSource    ? 1.0f  // content moves with its window: follow it at once
                                                  : std::min(s.moveAlpha, s.emaAlpha);
         const float info[4] = {alpha, slot.presence, inset, boxLength};
         memcpy(p.rects[i], rect, sizeof rect);
@@ -367,9 +391,29 @@ void Renderer::Render(const WindowTracker::Slots& slots, const GlowSettings& s) 
     SetParams(slots, s);
     Pass(atlasRtv_.Get(), kAtlasW, kAtlasH, emaPs_.Get(), samplesSrv_.Get(), emaBlend_.Get());
     ctx_->CopyResource(baselineTex_.Get(), samplesTex_.Get());  // what this glow was made from, for Probe()
+    if (s.contentSource) {
+        ID3D11ShaderResourceView* prev = contentSmoothSrv_[contentCur_].Get();
+        contentCur_ ^= 1;
+        ID3D11RenderTargetView* noRtv = nullptr;  // the target to come may still be bound
+        ctx_->OMSetRenderTargets(1, &noRtv, nullptr);
+        ctx_->PSSetShaderResources(1, 1, &prev);
+        Pass(contentSmoothRtv_[contentCur_].Get(), emitWidth_, emitHeight_, contentEmaPs_.Get(), contentSrv_.Get(),
+             nullptr);
+        ctx_->CopyResource(contentBaseTex_.Get(), contentTex_.Get());
+    }
 
     // Bloom: emit, average down into mips (sizes halve exactly), blur every level, sum them.
+    {
+        ID3D11ShaderResourceView* content = s.contentSource ? contentSmoothSrv_[contentCur_].Get() : nullptr;
+        ID3D11RenderTargetView* noRtv = nullptr;
+        ctx_->OMSetRenderTargets(1, &noRtv, nullptr);
+        ctx_->PSSetShaderResources(1, 1, &content);
+    }
     Pass(emitRtv_.Get(), emitWidth_, emitHeight_, emitPs_.Get(), atlasSrv_.Get(), nullptr);
+    {
+        ID3D11ShaderResourceView* none = nullptr;
+        ctx_->PSSetShaderResources(1, 1, &none);
+    }
     ID3D11RenderTargetView* noRtv = nullptr;  // GenerateMips needs it unbound
     ctx_->OMSetRenderTargets(1, &noRtv, nullptr);
     ctx_->GenerateMips(emitSrv_.Get());
@@ -395,14 +439,17 @@ HRESULT Renderer::Present() {
 
 void Renderer::Probe() {
     BindCommon();
-    ID3D11RenderTargetView* rtv = diffRtv_.Get();
-    ID3D11ShaderResourceView* srvs[] = {samplesSrv_.Get(), baselineSrv_.Get()};
+    // Experiment (M13): with whole windows as the source, their content texels are compared instead.
+    const bool content = contentSource_;
+    ID3D11RenderTargetView* rtv = content ? contentDiffRtv_.Get() : diffRtv_.Get();
+    ID3D11ShaderResourceView* srvs[] = {content ? contentSrv_.Get() : samplesSrv_.Get(),
+                                        content ? contentBaseSrv_.Get() : baselineSrv_.Get()};
     ID3D11ShaderResourceView* none[2] = {};
     ctx_->PSSetShaderResources(0, 2, none);
     ctx_->OMSetRenderTargets(1, &rtv, nullptr);
     ctx_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-    SetViewport(ctx_.Get(), kAtlasW, kAtlasH);
-    ctx_->PSSetShader(diffPs_.Get(), nullptr, 0);
+    SetViewport(ctx_.Get(), content ? emitWidth_ : kAtlasW, content ? emitHeight_ : kAtlasH);
+    ctx_->PSSetShader(content ? contentDiffPs_.Get() : diffPs_.Get(), nullptr, 0);
     ctx_->PSSetShaderResources(0, 2, srvs);
     ctx_->Begin(probeQuery_.Get());
     ctx_->Draw(3, 0);

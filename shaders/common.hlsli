@@ -9,6 +9,8 @@ cbuffer Params : register(b0) {
     float  scRgbScale;    // captured frame is scRGB (HDR mode): factor that makes SDR white 1; 0 = 8-bit sRGB
     uint   windowCount;   // valid entries in zOrder
     uint   hdrOutput;     // 1: HDR mode (10-bit back buffer, see composite_ps)
+    uint   contentSource; // experiment (M13), 1: emit_ps uses the whole window content (content texture), not edges
+    uint3  pad0;
     float4 levelWeights[AMBI_MAX_LEVELS / 4];  // glow = sum of blurred levels times these
     uint4  zOrder[AMBI_MAX_WINDOWS / 4];       // slot indices, topmost window first
     float4 rects[AMBI_MAX_WINDOWS];     // l, t, r, b in output px; r <= l means empty slot
@@ -25,6 +27,21 @@ float3 LinearToSrgb(float3 c) {
 }
 
 static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
+
+// Topmost window whose rect holds point p (output px), or -1.
+int TopSlotAt(float2 p) {
+    [loop] for (uint k = 0; k < windowCount; ++k) {
+        uint slot = zOrder[k >> 2][k & 3];
+        float4 r = rects[slot];
+        if (all(p >= r.xy) && all(p < r.zw)) return (int)slot;
+    }
+    return -1;
+}
+
+// Emission / content texel -> output px (texel centers for pos.xy of a pixel shader).
+float2 EmitToScreen(float2 t) {
+    return (t - AMBI_EMIT_PAD) * AMBI_EMIT_SCALE;
+}
 
 struct VsOut {
     float4 pos : SV_Position;

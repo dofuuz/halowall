@@ -20,13 +20,14 @@ using Ms = std::chrono::duration<double, std::milli>;
 constexpr auto kEarly = std::chrono::milliseconds(1);
 
 // Our own wallpaper shows up in the capture too; only changes in the bands where window edges are sampled matter
-// (edge_sample_ps: up to 2 * inset deep).
-bool DirtyTouchesEdges(const std::vector<RECT>& dirty, const WindowTracker::Slots& slots, float inset) {
+// (edge_sample_ps: up to 2 * inset deep), or anywhere inside a window when its whole content glows (experiment M13).
+bool DirtyTouchesEdges(const std::vector<RECT>& dirty, const WindowTracker::Slots& slots, float inset, bool whole) {
     const int band = static_cast<int>(std::ceil(2 * inset)) + 2;
     RECT part;
     for (const RECT& d : dirty)
         for (const WindowSlot& s : slots) {
             if (!s.hwnd || !IntersectRect(&part, &d, &s.rect)) continue;
+            if (whole) return true;
             if (part.left < s.rect.left + band || part.top < s.rect.top + band || part.right > s.rect.right - band ||
                 part.bottom > s.rect.bottom - band)
                 return true;
@@ -150,6 +151,7 @@ void DisplayWorker::ApplyConfig() {
     glow_.intensity = config_.intensity;
     glow_.saturation = config_.saturation;
     glow_.compression = config_.compression;
+    glow_.contentSource = config_.contentSource;
     tracker_.SetExclude(config_.exclude);
     restyle_ = true;
     forceUpload_ = true;  // edge samples depend on settings (inset), and are only taken from new frames
@@ -337,7 +339,7 @@ void DisplayWorker::Run() {
                 if (!peek_) glow_.freezeColors = false;  // after a Peek: these samples are clean again
                 invalidate(moved);
                 ++uploads;
-            } else if (DirtyTouchesEdges(dirty, tracker_.Get(), glow_.inset)) {
+            } else if (DirtyTouchesEdges(dirty, tracker_.Get(), glow_.inset, glow_.contentSource)) {
                 // Dirty rects also cover our own wallpaper, so they only say "maybe".
                 renderer_.UploadFrame(capture_.Frame(), tracker_.Get(), glow_);
                 haveFrame = probeWanted = true;

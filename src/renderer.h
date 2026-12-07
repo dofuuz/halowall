@@ -15,6 +15,7 @@ struct GlowSettings {
     float moveAlpha = 1.0f;    // the same for windows that moved within settleMs (slower: their samples are noisy)
     unsigned settleMs = 50;    // edge samples of a window that moved more recently than this blend at moveAlpha
     float sdrWhiteNits = 80;   // brightness of SDR white in captured HDR (scRGB) frames
+    bool contentSource = false;  // experiment (M13): whole window content as the light source, not edge samples
     bool freezeColors = false;  // keep every window's edge colors (Window Peek, Snap Layouts: they show our glow)
 };
 
@@ -96,6 +97,13 @@ private:
     ComPtr<ID3D11Texture2D> emitTex_;        // window light sources (padded) + mips
     ComPtr<ID3D11RenderTargetView> emitRtv_;
     ComPtr<ID3D11ShaderResourceView> emitSrv_;
+    // Experiment (M13), emission-sized: frame averaged per texel (latest upload), its copy behind the last glow,
+    // the smoothed one (ping-pong, contentCur_ is current) and the probe's dummy target.
+    ComPtr<ID3D11Texture2D> contentTex_, contentBaseTex_, contentSmoothTex_[2], contentDiffTex_;
+    ComPtr<ID3D11RenderTargetView> contentRtv_, contentSmoothRtv_[2], contentDiffRtv_;
+    ComPtr<ID3D11ShaderResourceView> contentSrv_, contentBaseSrv_, contentSmoothSrv_[2], contentDiffSrv_;
+    int contentCur_ = 0;
+    bool contentSource_ = false;  // GlowSettings::contentSource of the last SetParams
     ComPtr<ID3D11Texture2D> tempTex_;        // horizontally blurred levels
     ComPtr<ID3D11RenderTargetView> tempRtvs_[AMBI_BLUR_LEVELS];
     ComPtr<ID3D11ShaderResourceView> tempSrv_;
@@ -121,6 +129,7 @@ private:
     ComPtr<ID3D11PixelShader> blurPs_;
     ComPtr<ID3D11PixelShader> glowPs_;
     ComPtr<ID3D11PixelShader> compositePs_;
+    ComPtr<ID3D11PixelShader> contentPs_, contentEmaPs_, contentDiffPs_;
 
     GpuTimer upload_, render_;
     bool profiling_ = false;
