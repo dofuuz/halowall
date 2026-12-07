@@ -1,6 +1,6 @@
 #include "common.hlsli"
 
-// Reading the captured frame (edge_sample_ps, content_ps).
+// Reading the captured frame (content_ps).
 Texture2D<float4> frame : register(t0);  // captured frame, full resolution: 8-bit sRGB or, in HDR mode, FP16 scRGB
 Texture2D<float4> glow : register(t1);   // last rendered glow, i.e. what the wallpaper shows now
 

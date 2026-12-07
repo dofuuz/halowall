@@ -8,13 +8,10 @@ struct Config {
     int fps = 60;                       // render rate while something changes
     float intensity = 1.0f;
     float radius = 140;                 // glow spread, px at 100% display scaling
-    float inset = 24;                   // sampling depth inside window edges, px at 100%
     float saturation = 1.2f;
     float compression = 1.0f;           // tone compression of window colors, log2(k + 1) (0 = linear)
-    float smoothingMs = 150;            // edge color smoothing time constant (0 = off)
-    float fadeMs = 200;                 // fade a window's glow in/out when it appears/disappears (0 = off);
-                                        // also the color smoothing time constant of moving windows
-    bool contentSource = false;         // experiment (M13): source=content glows with whole window content
+    float smoothingMs = 150;            // window color smoothing time constant (0 = off)
+    float fadeMs = 200;                 // fade a window's glow in/out when it appears/disappears (0 = off)
     std::vector<std::wstring> exclude;  // process names that never glow, e.g. L"obs64.exe"
 
     bool operator==(const Config&) const = default;

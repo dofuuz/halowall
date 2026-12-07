@@ -6,3 +6,4 @@ plan/example.jpg
 dist/
 tools/remote/local/
 .venv/
+__pycache__/

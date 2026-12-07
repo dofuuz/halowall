@@ -9,17 +9,14 @@ cbuffer Params : register(b0) {
     float  scRgbScale;    // captured frame is scRGB (HDR mode): factor that makes SDR white 1; 0 = 8-bit sRGB
     uint   windowCount;   // valid entries in zOrder
     uint   hdrOutput;     // 1: HDR mode (10-bit back buffer, see composite_ps)
-    uint   contentSource; // experiment (M13), 1: emit_ps uses the whole window content (content texture), not edges
-    uint3  pad0;
     float4 levelWeights[AMBI_MAX_LEVELS / 4];  // glow = sum of blurred levels times these
     uint4  zOrder[AMBI_MAX_WINDOWS / 4];       // slot indices, topmost window first
     float4 rects[AMBI_MAX_WINDOWS];     // l, t, r, b in output px; r <= l means empty slot
-    float4 slotInfo[AMBI_MAX_WINDOWS];  // x: blend toward new edge colors (1 = none, 0 = frozen, 2 = fresh window),
-                                        // y: presence 0..1, z: inset px, w: sampling box length along the edge px
+    float4 slotInfo[AMBI_MAX_WINDOWS];  // x: blend toward new colors (1 = none, 0 = frozen, 2 = fresh window),
+                                        // y: presence 0..1, zw: unused
 };
 
 SamplerState linearClamp : register(s0);
-SamplerState linearWrapU : register(s1);  // wraps along the perimeter
 
 float3 LinearToSrgb(float3 c) {
     c = saturate(c);

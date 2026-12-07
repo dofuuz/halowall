@@ -19,19 +19,12 @@ using Ms = std::chrono::duration<double, std::milli>;
 // A render may start this much before it is due, rather than wait for a moment.
 constexpr auto kEarly = std::chrono::milliseconds(1);
 
-// Our own wallpaper shows up in the capture too; only changes in the bands where window edges are sampled matter
-// (edge_sample_ps: up to 2 * inset deep), or anywhere inside a window when its whole content glows (experiment M13).
-bool DirtyTouchesEdges(const std::vector<RECT>& dirty, const WindowTracker::Slots& slots, float inset, bool whole) {
-    const int band = static_cast<int>(std::ceil(2 * inset)) + 2;
+// Our own wallpaper shows up in the capture too; only changes inside a window matter.
+bool DirtyTouchesWindow(const std::vector<RECT>& dirty, const WindowTracker::Slots& slots) {
     RECT part;
     for (const RECT& d : dirty)
-        for (const WindowSlot& s : slots) {
-            if (!s.hwnd || !IntersectRect(&part, &d, &s.rect)) continue;
-            if (whole) return true;
-            if (part.left < s.rect.left + band || part.top < s.rect.top + band || part.right > s.rect.right - band ||
-                part.bottom > s.rect.bottom - band)
-                return true;
-        }
+        for (const WindowSlot& s : slots)
+            if (s.hwnd && IntersectRect(&part, &d, &s.rect)) return true;
     return false;
 }
 
@@ -124,7 +117,7 @@ bool DisplayWorker::Build() {
     UINT dpiX = 96, dpiY = 96;
     GetDpiForMonitor(monitor_, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
     dpiScale_ = dpiX / 96.0f;
-    tracker_ = WindowTracker{};  // new atlas: every slot starts fresh
+    tracker_ = WindowTracker{};  // new content textures: every slot starts fresh
     ApplyConfig();
     desktopHidden_ = false;
     forceUpload_ = true;
@@ -147,14 +140,12 @@ void DisplayWorker::Teardown() {
 
 void DisplayWorker::ApplyConfig() {
     glow_.radius = config_.radius * dpiScale_;
-    glow_.inset = config_.inset * dpiScale_;
     glow_.intensity = config_.intensity;
     glow_.saturation = config_.saturation;
     glow_.compression = config_.compression;
-    glow_.contentSource = config_.contentSource;
     tracker_.SetExclude(config_.exclude);
     restyle_ = true;
-    forceUpload_ = true;  // edge samples depend on settings (inset), and are only taken from new frames
+    forceUpload_ = true;  // excluded apps may have changed; content is only uploaded from new frames
 }
 
 void DisplayWorker::Run() {
@@ -168,7 +159,7 @@ void DisplayWorker::Run() {
     bool haveFrame = false;    // the renderer holds a desktop frame
     bool pending = false;      // the glow is out of date
     bool probeWanted = false;  // window content may have changed; ask the GPU
-    bool resampleAfterMove = false;  // a window moved: sample the first frame after it has settled
+    bool resampleAfterMove = false;  // a window moved: upload the first frame after it has settled
     auto lastMove = start;
     auto lastPeek = start;     // LivePreview window or Snap Layouts last seen
     constexpr auto kPeekHold = std::chrono::milliseconds(500);  // measured gaps between thumbnails: 0.3-0.4 s
@@ -297,7 +288,7 @@ void DisplayWorker::Run() {
             continue;
         }
 
-        // Samples taken while a window moved were only blended in slowly; take a clean one once it has settled.
+        // Uploads taken while a window moved may be a few px off its rect; take a clean one once it has settled.
         if (resampleAfterMove && now - lastMove >= std::chrono::milliseconds(glow_.settleMs)) {
             resampleAfterMove = false;
             forceUpload_ = true;
@@ -339,7 +330,7 @@ void DisplayWorker::Run() {
                 if (!peek_) glow_.freezeColors = false;  // after a Peek: these samples are clean again
                 invalidate(moved);
                 ++uploads;
-            } else if (DirtyTouchesEdges(dirty, tracker_.Get(), glow_.inset, glow_.contentSource)) {
+            } else if (DirtyTouchesWindow(dirty, tracker_.Get())) {
                 // Dirty rects also cover our own wallpaper, so they only say "maybe".
                 renderer_.UploadFrame(capture_.Frame(), tracker_.Get(), glow_);
                 haveFrame = probeWanted = true;
@@ -378,9 +369,6 @@ void DisplayWorker::Run() {
             const double stepMs = sinceLast > std::max(100.0, 2 * interval.count()) ? interval.count() : sinceLast;
             glow_.emaAlpha =
                 config_.smoothingMs > 0 ? static_cast<float>(1.0 - std::exp(-stepMs / config_.smoothingMs)) : 1.0f;
-            // Moving windows: their samples are often off by a few px (see Renderer::UploadFrame); fade_ms smooths
-            // them (from 200 ms no flicker is seen, 100 ms leaves a little).
-            glow_.moveAlpha = config_.fadeMs > 0 ? static_cast<float>(1.0 - std::exp(-stepMs / config_.fadeMs)) : 1.0f;
             const float step = config_.fadeMs > 0 ? static_cast<float>(stepMs / config_.fadeMs) : 1.0f;
             bool fading = false;
             for (WindowSlot& s : tracker_.GetMutable()) {

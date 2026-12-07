@@ -10,9 +10,6 @@
 #include "content_diff_ps.h"
 #include "content_ema_ps.h"
 #include "content_ps.h"
-#include "diff_ps.h"
-#include "edge_sample_ps.h"
-#include "ema_ps.h"
 #include "emit_ps.h"
 #include "fullscreen_vs.h"
 #include "glow_ps.h"
@@ -29,8 +26,6 @@ struct alignas(16) GpuParams {
     float scRgbScale;
     uint32_t windowCount;
     uint32_t hdrOutput;
-    uint32_t contentSource;
-    uint32_t pad0[3];
     float levelWeights[AMBI_MAX_LEVELS];
     uint32_t zOrder[AMBI_MAX_WINDOWS];
     float rects[AMBI_MAX_WINDOWS][4];
@@ -44,9 +39,6 @@ struct alignas(16) BlurParams {
     uint32_t level;
     uint32_t pad;
 };
-
-constexpr UINT kAtlasW = AMBI_EDGE_SAMPLES;
-constexpr UINT kAtlasH = AMBI_MAX_WINDOWS;
 
 // The glow is smooth, so the swap chain is smaller than the monitor and DWM (or an overlay plane) scales it up.
 constexpr UINT kOutputDiv = 2;
@@ -184,11 +176,7 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         return false;
 
     constexpr DXGI_FORMAT kHalf4 = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    if (!MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, false, atlasTex_, atlasRtv_, atlasSrv_) ||
-        !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, false, baselineTex_, baselineRtv_, baselineSrv_) ||
-        !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, kHalf4, false, samplesTex_, samplesRtv_, samplesSrv_) ||
-        !MakeTarget(dev_.Get(), kAtlasW, kAtlasH, DXGI_FORMAT_R8_UNORM, false, diffTex_, diffRtv_, diffSrv_) ||
-        !MakeTarget(dev_.Get(), smallWidth_, smallHeight_, kHalf4, false, glowTex_, glowRtv_, glowSrv_) ||
+    if (!MakeTarget(dev_.Get(), smallWidth_, smallHeight_, kHalf4, false, glowTex_, glowRtv_, glowSrv_) ||
         !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, true, emitTex_, emitRtv_, emitSrv_) ||
         !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentTex_, contentRtv_, contentSrv_) ||
         !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentSmoothTex_[0], contentSmoothRtv_[0],
@@ -200,7 +188,7 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         !MakeLevels(dev_.Get(), emitWidth_, emitHeight_, kHalf4, tempTex_, tempRtvs_, tempSrv_) ||
         !MakeLevels(dev_.Get(), emitWidth_, emitHeight_, kHalf4, blurTex_, blurRtvs_, blurSrv_))
         return false;
-    {  // the content baseline is only a copy target
+    {  // the baseline is only a copy target
         ComPtr<ID3D11RenderTargetView> unused;
         if (!MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentBaseTex_, unused, contentBaseSrv_))
             return false;
@@ -223,26 +211,8 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     smp.AddressU = smp.AddressV = smp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     smp.MaxLOD = D3D11_FLOAT32_MAX;
     if (FAILED(dev_->CreateSamplerState(&smp, &linearClamp_))) return false;
-    smp.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
-    if (FAILED(dev_->CreateSamplerState(&smp, &linearWrapU_))) return false;
-
-    // atlas = new * a + old * (1 - a); a comes from ema_ps (per slot, see SetParams).
-    D3D11_BLEND_DESC blend{};
-    auto& rt = blend.RenderTarget[0];
-    rt.BlendEnable = TRUE;
-    rt.SrcBlend = D3D11_BLEND_SRC_ALPHA;
-    rt.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-    rt.BlendOp = D3D11_BLEND_OP_ADD;
-    rt.SrcBlendAlpha = D3D11_BLEND_ONE;
-    rt.DestBlendAlpha = D3D11_BLEND_ZERO;
-    rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-    rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    if (FAILED(dev_->CreateBlendState(&blend, &emaBlend_))) return false;
 
     return SUCCEEDED(dev_->CreateVertexShader(g_fullscreen_vs, sizeof g_fullscreen_vs, nullptr, &fullscreenVs_)) &&
-           SUCCEEDED(dev_->CreatePixelShader(g_ema_ps, sizeof g_ema_ps, nullptr, &emaPs_)) &&
-           SUCCEEDED(dev_->CreatePixelShader(g_edge_sample_ps, sizeof g_edge_sample_ps, nullptr, &edgePs_)) &&
-           SUCCEEDED(dev_->CreatePixelShader(g_diff_ps, sizeof g_diff_ps, nullptr, &diffPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_emit_ps, sizeof g_emit_ps, nullptr, &emitPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_blur_ps, sizeof g_blur_ps, nullptr, &blurPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_glow_ps, sizeof g_glow_ps, nullptr, &glowPs_)) &&
@@ -288,15 +258,11 @@ void Renderer::UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& s
         SetParams(slots, s);
         ID3D11ShaderResourceView* glow = glowSrv_.Get();  // what the wallpaper shows: see-through taps match it
         ctx_->PSSetShaderResources(1, 1, &glow);
-        Pass(samplesRtv_.Get(), kAtlasW, kAtlasH, edgePs_.Get(), srv, nullptr);
-        if (s.contentSource) Pass(contentRtv_.Get(), emitWidth_, emitHeight_, contentPs_.Get(), srv, nullptr);
+        Pass(contentRtv_.Get(), emitWidth_, emitHeight_, contentPs_.Get(), srv, nullptr);
         ID3D11ShaderResourceView* none[2] = {};  // don't keep the captured frame bound; the glow is a target later
         ctx_->PSSetShaderResources(0, 2, none);
-        // While a window is dragged, the rect we query after a frame arrives is often a few pixels ahead of
-        // where DWM drew it in that frame, so its samples land on the wrong pixels (measured: up to ~100 sRGB
-        // levels between frames). Such samples are only blended in slowly until the window has stood still for
-        // settleMs (freezing them instead kept the colors of a window dragged onto another monitor wrong: its first
-        // samples there see only the sliver that is on this screen).
+        // A window that is being moved takes its new colors as they are: its content moves with it, so smoothing
+        // would only smear the old position's colors (the texels it now covers held something else).
         const ULONGLONG now = GetTickCount64();
         for (int i = 0; i < AMBI_MAX_WINDOWS; ++i)
             samplesSettled_[i] = !slots[i].movedAt || now - slots[i].movedAt >= s.settleMs;
@@ -306,12 +272,12 @@ void Renderer::UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& s
 
 void Renderer::BindCommon() {
     ID3D11Buffer* cbs[] = {params_.Get(), blurParams_.Get()};
-    ID3D11SamplerState* samplers[] = {linearClamp_.Get(), linearWrapU_.Get()};
+    ID3D11SamplerState* sampler = linearClamp_.Get();
     ctx_->IASetInputLayout(nullptr);
     ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx_->VSSetShader(fullscreenVs_.Get(), nullptr, 0);
     ctx_->PSSetConstantBuffers(0, 2, cbs);
-    ctx_->PSSetSamplers(0, 2, samplers);
+    ctx_->PSSetSamplers(0, 1, &sampler);
 }
 
 void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& s) {
@@ -326,8 +292,6 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     p.saturation = s.saturation;
     p.compression = std::exp2(s.compression) - 1;  // exponential: each step of 1 doubles k + 1
     p.hdrOutput = hdr_;
-    p.contentSource = s.contentSource;
-    contentSource_ = s.contentSource;
     p.scRgbScale = frameScRgb_ ? 80 / s.sdrWhiteNits : 0;
     memcpy(p.levelWeights, levelWeights_, sizeof levelWeights_);
     for (uint32_t i = 0; i < AMBI_MAX_WINDOWS; ++i)
@@ -340,22 +304,15 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
         const float t = static_cast<float>(slot.rect.top - origin_.y);
         const float r = static_cast<float>(slot.rect.right - origin_.x);
         const float b = static_cast<float>(slot.rect.bottom - origin_.y);
-        // Each edge sample averages a window-aligned box: along the edge twice the gap between samples (so
-        // neighbours overlap and nothing in between is missed) but at least the depth, by the band depth .. 2 * depth
-        // into the window. Small windows get a shallower band, so the bands of opposite edges never overlap.
-        const float inset = std::min(s.inset, (std::min(r - l, b - t) - 2) / 4);
-        const float spacing = 2 * ((r - l) + (b - t)) / AMBI_EDGE_SAMPLES;
-        const float boxLength = std::max(2 * spacing, inset);
         const float rect[4] = {l, t, r, b};
-        // Fresh windows take their samples as they are. Frozen: ghosts, every window during Window Peek (the
-        // capture shows glass). Windows that haven't settled after a move blend in slowly.
+        // Fresh and moving windows take their colors as they are. Frozen: ghosts, every window during Window Peek
+        // (the capture shows glass).
         const bool frozen = slot.gone || s.freezeColors;
-        const float alpha = slot.fresh ? 2.0f  // ema_ps: take as is, see-through samples black
+        const float alpha = slot.fresh ? 2.0f  // content_ema_ps: take as is, texels without valid pixels too
                             : frozen   ? 0.0f
                             : samplesSettled_[i] ? s.emaAlpha
-                            : s.contentSource    ? 1.0f  // content moves with its window: follow it at once
-                                                 : std::min(s.moveAlpha, s.emaAlpha);
-        const float info[4] = {alpha, slot.presence, inset, boxLength};
+                                                 : 1.0f;
+        const float info[4] = {alpha, slot.presence, 0, 0};
         memcpy(p.rects[i], rect, sizeof rect);
         memcpy(p.slotInfo[i], info, sizeof info);
     }
@@ -389,9 +346,7 @@ void Renderer::Pass(ID3D11RenderTargetView* rtv, UINT w, UINT h, ID3D11PixelShad
 void Renderer::Render(const WindowTracker::Slots& slots, const GlowSettings& s) {
     TimerBegin(render_);
     SetParams(slots, s);
-    Pass(atlasRtv_.Get(), kAtlasW, kAtlasH, emaPs_.Get(), samplesSrv_.Get(), emaBlend_.Get());
-    ctx_->CopyResource(baselineTex_.Get(), samplesTex_.Get());  // what this glow was made from, for Probe()
-    if (s.contentSource) {
+    {  // smooth the latest upload into the other half of the ping-pong pair
         ID3D11ShaderResourceView* prev = contentSmoothSrv_[contentCur_].Get();
         contentCur_ ^= 1;
         ID3D11RenderTargetView* noRtv = nullptr;  // the target to come may still be bound
@@ -399,21 +354,13 @@ void Renderer::Render(const WindowTracker::Slots& slots, const GlowSettings& s) 
         ctx_->PSSetShaderResources(1, 1, &prev);
         Pass(contentSmoothRtv_[contentCur_].Get(), emitWidth_, emitHeight_, contentEmaPs_.Get(), contentSrv_.Get(),
              nullptr);
-        ctx_->CopyResource(contentBaseTex_.Get(), contentTex_.Get());
-    }
-
-    // Bloom: emit, average down into mips (sizes halve exactly), blur every level, sum them.
-    {
-        ID3D11ShaderResourceView* content = s.contentSource ? contentSmoothSrv_[contentCur_].Get() : nullptr;
-        ID3D11RenderTargetView* noRtv = nullptr;
-        ctx_->OMSetRenderTargets(1, &noRtv, nullptr);
-        ctx_->PSSetShaderResources(1, 1, &content);
-    }
-    Pass(emitRtv_.Get(), emitWidth_, emitHeight_, emitPs_.Get(), atlasSrv_.Get(), nullptr);
-    {
-        ID3D11ShaderResourceView* none = nullptr;
+        ID3D11ShaderResourceView* none = nullptr;  // it is the target of the next smoothing pass
         ctx_->PSSetShaderResources(1, 1, &none);
     }
+    ctx_->CopyResource(contentBaseTex_.Get(), contentTex_.Get());  // what this glow was made from, for Probe()
+
+    // Bloom: emit, average down into mips (sizes halve exactly), blur every level, sum them.
+    Pass(emitRtv_.Get(), emitWidth_, emitHeight_, emitPs_.Get(), contentSmoothSrv_[contentCur_].Get(), nullptr);
     ID3D11RenderTargetView* noRtv = nullptr;  // GenerateMips needs it unbound
     ctx_->OMSetRenderTargets(1, &noRtv, nullptr);
     ctx_->GenerateMips(emitSrv_.Get());
@@ -439,17 +386,14 @@ HRESULT Renderer::Present() {
 
 void Renderer::Probe() {
     BindCommon();
-    // Experiment (M13): with whole windows as the source, their content texels are compared instead.
-    const bool content = contentSource_;
-    ID3D11RenderTargetView* rtv = content ? contentDiffRtv_.Get() : diffRtv_.Get();
-    ID3D11ShaderResourceView* srvs[] = {content ? contentSrv_.Get() : samplesSrv_.Get(),
-                                        content ? contentBaseSrv_.Get() : baselineSrv_.Get()};
+    ID3D11RenderTargetView* rtv = contentDiffRtv_.Get();
+    ID3D11ShaderResourceView* srvs[] = {contentSrv_.Get(), contentBaseSrv_.Get()};
     ID3D11ShaderResourceView* none[2] = {};
     ctx_->PSSetShaderResources(0, 2, none);
     ctx_->OMSetRenderTargets(1, &rtv, nullptr);
     ctx_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-    SetViewport(ctx_.Get(), content ? emitWidth_ : kAtlasW, content ? emitHeight_ : kAtlasH);
-    ctx_->PSSetShader(content ? contentDiffPs_.Get() : diffPs_.Get(), nullptr, 0);
+    SetViewport(ctx_.Get(), emitWidth_, emitHeight_);
+    ctx_->PSSetShader(contentDiffPs_.Get(), nullptr, 0);
     ctx_->PSSetShaderResources(0, 2, srvs);
     ctx_->Begin(probeQuery_.Get());
     ctx_->Draw(3, 0);

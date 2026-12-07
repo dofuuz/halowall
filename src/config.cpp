@@ -20,8 +20,6 @@ constexpr wchar_t kDefaultFile[] =
     L"intensity=1.0\r\n"
     L"; glow spread in px at 100% display scaling\r\n"
     L"radius=140\r\n"
-    L"; how deep inside the window edge colors are sampled, px at 100%\r\n"
-    L"inset=24\r\n"
     L"; color saturation boost (1 = as is)\r\n"
     L"saturation=1.2\r\n"
     L"; tone compression of window colors (0-6, 0 = linear): brightness is evened out toward middle gray;\r\n"
@@ -29,8 +27,7 @@ constexpr wchar_t kDefaultFile[] =
     L"compression=1.0\r\n"
     L"; color smoothing time constant in ms (0 = none)\r\n"
     L"smoothing_ms=150\r\n"
-    L"; fade time in ms when a window's glow appears or disappears (open, close, minimize; 0 = none);\r\n"
-    L"; also how slowly the colors of a moving window follow it\r\n"
+    L"; fade time in ms when a window's glow appears or disappears (open, close, minimize; 0 = none)\r\n"
     L"fade_ms=200\r\n"
     L"; process names that never glow, comma separated (e.g. obs64.exe, vlc.exe)\r\n"
     L"exclude=\r\n";
@@ -137,15 +134,12 @@ Config ConfigFile::Load() const {
     c.fps = std::clamp(static_cast<int>(GetPrivateProfileIntW(kSection, L"fps", c.fps, p)), 10, 240);
     c.intensity = ReadFloat(p, L"intensity", c.intensity, 0, 4);
     c.radius = ReadFloat(p, L"radius", c.radius, 10, 1000);
-    c.inset = ReadFloat(p, L"inset", c.inset, 2, 200);
     c.saturation = ReadFloat(p, L"saturation", c.saturation, 0, 3);
     c.compression = ReadFloat(p, L"compression", c.compression, 0, 6);
     c.smoothingMs = ReadFloat(p, L"smoothing_ms", c.smoothingMs, 0, 5000);
     c.fadeMs = ReadFloat(p, L"fade_ms", c.fadeMs, 0, 5000);
 
     wchar_t buf[1024]{};
-    GetPrivateProfileStringW(kSection, L"source", L"edges", buf, 64, p);  // hidden: experiment M13
-    c.contentSource = _wcsicmp(buf, L"content") == 0;
     GetPrivateProfileStringW(kSection, L"exclude", L"", buf, 1024, p);
     c.exclude = ParseExclude(buf);
     return c;

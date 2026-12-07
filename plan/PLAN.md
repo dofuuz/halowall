@@ -28,9 +28,9 @@ main thread: tray, config.ini watch, lock / display-off notifications, monitor l
         DesktopCapture (DXGI Desktop Duplication; FP16 scRGB in HDR mode) → WindowTracker → Renderer → WallpaperHost (child window + flip swap chain)
 
 Renderer
-  upload:  edge samples   full-res frame, 128 window-aligned samples per window → samples [128 × 32 slots]
-  render:  EMA            samples → atlas (per-slot blend: fresh 1, frozen 0, moving `fade_ms`, otherwise `smoothing_ms`)
-           emit           windows as light sources (tone compression, × intensity), 1/8 res + 32-texel margin, front-to-back analytic coverage
+  upload:  content        full-res frame averaged per 8×8 px inside windows (see-through pixels dropped) → content [1/8 res + margin]
+  render:  EMA            content → smoothed content, per texel (blend of its topmost window: fresh/moving as is, frozen 0, otherwise `smoothing_ms`)
+           emit           windows as light sources (their content, tone compression, × intensity), 1/8 res + 32-texel margin, front-to-back analytic coverage
            blur           GenerateMips, then a separable Gaussian (σ = 2 texels) on each level the weights use
            glow           weighted sum of levels (B-spline upsampling), 1/4 res
            composite      bilinear upscale, sRGB encode, dither → back buffer at 1/2 res (B8G8R8A8; 10-bit in HDR mode), scaled up by DWM
@@ -40,10 +40,10 @@ Frame loop of a worker:
 1. Idle: wait in `AcquireNextFrame` for a desktop change. Rendering: one step per render on the due-time grid (a
    high-resolution timer wakes the worker): take the latest accumulated frame if there is one (`Acquire(0)`), enumerate
    the windows (no WinEvent hooks), upload, render. Frames are released right after the upload
-2. Window set or rects changed → render; sampled at the next captured frame (at once for a new window, dark until then)
-3. Dirty rects touch the sampled band of a window edge → upload and run a GPU probe (edge samples vs. those behind the
-   last glow, 2/255 threshold, counted by an occlusion query, no readback). Our own wallpaper is part of the capture, so
-   dirty rects alone would feed back into themselves
+2. Window set or rects changed → render; uploaded at the next captured frame (at once for a new window, dark until then)
+3. Dirty rects touch a window → upload and run a GPU probe (content texels vs. those behind the last glow, 2/255
+   threshold, counted by an occlusion query, no readback). Our own wallpaper is part of the capture, so dirty rects
+   alone would feed back into themselves
 4. After a change keep rendering at `fps` (due times on their own grid; colors and fades follow elapsed time) for
    5 × `smoothing_ms` (plus the settle time after moves), then stop
 
@@ -58,19 +58,22 @@ Frame loop of a worker:
 
 ### Window tracking (`window_tracker`)
 - Glow sources: visible, not minimized, not cloaked, not tool windows (unless `WS_EX_APPWINDOW`), not click-through or fully transparent layered windows, ≥ 64×64, not shell windows, not in `exclude`. Bounds = `DWMWA_EXTENDED_FRAME_BOUNDS`
-- Up to 32 windows (topmost first); each HWND keeps a slot (= atlas row) for its lifetime
+- Up to 32 windows (topmost first); each HWND keeps a slot for its lifetime
 - Vanished windows stay as ghosts (last rect, frozen colors) until faded out over `fade_ms`; reappearing windows fade back in. A fading window also lets the windows below it shine through
 
-### Edge sampling (`edge_sample_ps`)
-- Per sample: 256 taps on a Fibonacci lattice in a box (2 × sample spacing, at least d, along the edge) × (d … 2·d deep), each tap the linear-light average of 2×2 pixels, kept inside the window. d = `inset`, but at most (short side − 2) / 4 so the bands of opposite edges never overlap in small windows. Near a corner the box slides back along its edge to stay whole
+### Window content (`content_ps`, `content_ema_ps`, `content_diff_ps`)
+- Every emission texel (8×8 px) averages, in linear light, the pixels that lie inside some window and don't show our wallpaper; alpha = their share of the texel. Texels are on the screen grid, emission-sized (1/8 res + margin)
+- Smoothing per texel (ping-pong): the topmost window there picks the blend; alpha stores which window that was, and a texel that now belongs to another window takes the new color as is. A texel without valid pixels keeps its color
+- `emit_ps` reads each window's light from the texel, clamped into the window's on-screen part (parts off the screen extend the nearest content on it)
 - HDR mode: FP16 scRGB pixels × 80 / SDR white, negatives clipped, highlights above SDR white scaled down to it; the SDR white level and the color mode are polled once a second (a mode change rebuilds the worker)
-- Taps that match the last rendered glow (within 3/255 sRGB) show our wallpaper through the window (not drawn yet,
-  fully transparent areas) and are dropped; a sample with no taps left keeps its color (fresh windows: black)
-- All tap positions are whole pixels relative to the window's top-left corner: a window that only moves reads exactly the same pixels, so dragging can't change its colors
-- While dragging, the rect queried after a frame is often a few px ahead of where DWM drew the window. Samples of a window that moved within the last 50 ms are therefore blended in slowly (time constant `fade_ms`, never faster than `smoothing_ms`); the first frame after it settles is resampled
+- Pixels that match the last rendered glow (within 3/255 sRGB) show our wallpaper through the window (not drawn yet,
+  fully transparent areas) and are dropped; a texel with none left keeps its color (fresh windows: black)
+- A window that moved within the last 50 ms takes its new colors as they are (its content moves with it; smoothing
+  would smear the old position's colors); the first frame after it settles is uploaded again (the rect queried while
+  dragging is often a few px ahead of where DWM drew it)
 
 ### Bloom (`emit_ps`, `blur_ps`, `glow_ps`)
-- The whole window interior emits the color of its nearest edge point (saturation applied there), so the glow is continuous across the edge and light from neighbouring windows blends
+- The whole window interior emits its own content (saturation applied there), so light from neighbouring windows blends
 - Level weights are fitted on the CPU when `radius` changes: non-negative least squares so that a straight edge fades like `1/(1+x²)` (inverse square), cut smoothly to 0 between 2.5 and 4 radii (fitted over 0–6 radii), weighted toward the dim tail
 - Tone compression of each window's color before the blur, `c · (1 + 0.18k) / (1 + k · luma(c))` with k = 2^`compression` − 1: evens brightness out toward middle gray, keeps hue, and scales the whole glow, tail included (compressing after the blur only dimmed the bright core, not the reach)
 - Small windows glow weaker and shorter (little emitting area; accepted)
@@ -81,7 +84,7 @@ Frame loop of a worker:
 - Snap Layouts bar (a window dragged to the top edge) and Snap Assist: their acrylic and the zone previews blur our glow into the windows under them, the same feedback. `explorer.exe` shows them in `XamlExplorerHostIslandWindow` windows (measured 2026-12-04, Windows 11 26300). Every drag shows a small hint at the top in a visible, topmost one (2560×360 at the top of a 4K screen); when the cursor reaches the top edge and the bar opens, that window loses `WS_EX_TOPMOST`. Snap Assist is visible and not topmost too; hidden or cloaked ones are always there. A visible, uncloaked, non-topmost one counts as Peek, with the same hold, so plain drags don't freeze the other windows
 
 ### HDR
-- Capture: see edge sampling. An 8-bit duplication of an HDR desktop maps SDR content brighter and clips it (gray 128 → 165, red 200,40,40 → 255,16,16); FP16 samples equal SDR-mode ones within 0.02/255 (static solid-color windows)
+- Capture: see window content. An 8-bit duplication of an HDR desktop maps SDR content brighter and clips it (gray 128 → 165, red 200,40,40 → 255,16,16); FP16 samples equal SDR-mode ones within 0.02/255 (static solid-color windows)
 - Output: DWM decodes our sRGB back buffer with the piecewise sRGB curve, an SDR monitor shows it with ~2.2 gamma, so the dim tail looked lifted. `composite_ps` writes `LinearToSrgb(pow(srgb, 2.2))` to a 10-bit sRGB swap chain, dithered by 1/255 before the curve and 1/1023 after
 - Saturation is not adjusted: in HDR mode the glow and the windows look alike (user); how SDR mode may stretch colors on a wide-gamut panel is not reproduced
 
@@ -95,11 +98,11 @@ Frame loop of a worker:
 - Locked session, display off, or turned off → release capture
 - `DXGI_ERROR_ACCESS_LOST` → recreate the duplication; device removed / lost window → rebuild the worker (retry every 1 s)
 - `WM_DISPLAYCHANGE` → restart all workers; `WM_DPICHANGED`/`WM_SETTINGCHANGE` and a 3 s check compare the layout (rects + DPI) since scaling changes don't reliably reach a hidden window
-- `radius` and `inset` scale with each monitor's DPI
+- `radius` scales with each monitor's DPI
 - Glow doesn't cross monitor boundaries (a monitor's capture only holds its own windows' colors)
 
 ### Known side effects
-- See-through windows (acrylic, transparent terminals) can sample our own glow back (feedback); fully see-through
+- See-through windows (acrylic, transparent terminals) can capture our own glow back (feedback); fully see-through
   parts are detected (M10), and for the rest, or a glow that drifts while the content changes, `exclude` works around it
 - DRM-protected content is captured black → no glow from that window
 
@@ -113,11 +116,10 @@ Frame loop of a worker:
 | `fps` | 60 | Render rate while something changes, at most the refresh rate (at 30 the glow visibly lags drags) |
 | `intensity` | 1.0 | Glow strength (tray presets 0.6 / 1.0 / 1.5) |
 | `radius` | 140 | Glow spread, px at 100% scaling |
-| `inset` | 24 | Sampling depth inside the edge, px at 100% |
 | `saturation` | 1.2 | Color saturation boost |
 | `compression` | 1.0 | Tone compression of window colors, 0–6: k = 2^value − 1 (0 = linear) |
 | `smoothing_ms` | 150 | Color smoothing time constant (0 = off) |
-| `fade_ms` | 200 | Glow fade when a window appears/disappears; also the color smoothing time constant of moving windows (0 = off) |
+| `fade_ms` | 200 | Glow fade when a window appears/disappears (0 = off) |
 | `exclude` | (empty) | Process names that never glow, comma-separated |
 
 Start with Windows: HKCU `Run` value `HaloWall` (quoted exe path), toggled from the tray.
@@ -581,7 +583,9 @@ Steps (one at a time: build, verify with the user, commit):
    and its textures, `PerimeterParam`, the M11 geometry, `slotInfo.zw`, the `inset` setting (config template,
    settings window control; an old key is ignored). Kept, now for the content texture: see-through detection
    (M10 `ShowsWallpaper`: our wallpaper is still in the capture), Window Peek / Snap Layouts freezing, fades,
-   ghosts. `DirtyTouchesEdges` becomes "touches a window". PLAN §3 edge sampling section rewritten
+   ghosts. `DirtyTouchesEdges` becomes "touches a window". PLAN §3 edge sampling section rewritten.
+   Done 2026-12-07 (uncommitted, awaiting the user's check): `DirtyTouchesWindow`; `fade_ms` no longer smooths
+   moving windows (`moveAlpha` gone); `capture.hlsli` kept for `content_ps`
 3. **Upload cost.** `content_ps` is ~4.1 ms on the N100 at 4K (M13: ~1.4 ms the per-pixel see-through check,
    ~2.7 ms reading and linearizing every pixel). Candidates 1-3 of "N100 GPU: candidates to lower it" (check per
    2×2 or 4×4 block; bilinear taps where one window covers the texel; only dirty rects). Target: upload no

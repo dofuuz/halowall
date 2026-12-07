@@ -1,8 +1,8 @@
 #include "capture.hlsli"
 
-// Experiment (M13): the captured frame averaged into an emission-sized texture, so whole windows can be the light
-// source instead of their edge samples. Texel = AMBI_EMIT_SCALE^2 px in linear light, averaged over the pixels that
-// lie inside some window and don't show our wallpaper (as in edge_sample_ps); alpha: their share of the texel.
+// The captured frame averaged into an emission-sized texture: whole windows are the light source. Texel =
+// AMBI_EMIT_SCALE^2 px in linear light, averaged over the pixels that lie inside some window and don't show our
+// wallpaper (see-through windows); alpha: their share of the texel.
 static const uint kMaxPartial = 8;  // windows that only partly cover a texel, checked per pixel
 
 float4 main(VsOut i) : SV_Target {

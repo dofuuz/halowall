@@ -1,7 +1,7 @@
 #include "common.hlsli"
 
-// Experiment (M13), change detection: like diff_ps, on the content texture. Survives (and is counted by an
-// occlusion query) only where a texel differs visibly from the one used for the last rendered glow.
+// Change detection on the content texture: survives (and is counted by an occlusion query) only where a texel
+// differs visibly from the one used for the last rendered glow.
 Texture2D<float4> current : register(t0);
 Texture2D<float4> baseline : register(t1);
 

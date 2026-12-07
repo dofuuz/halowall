@@ -10,13 +10,10 @@ struct GlowSettings {
     float intensity = 1.0f;
     float saturation = 1.2f;
     float compression = 1.0f;  // tone compression of window colors, log2(k + 1) (0 = linear)
-    float inset = 24;          // how far inside the window edge colors are sampled, px
-    float emaAlpha = 1.0f;     // per-render blend factor toward newly sampled edge colors
-    float moveAlpha = 1.0f;    // the same for windows that moved within settleMs (slower: their samples are noisy)
-    unsigned settleMs = 50;    // edge samples of a window that moved more recently than this blend at moveAlpha
+    float emaAlpha = 1.0f;     // per-render blend factor toward newly captured window colors
+    unsigned settleMs = 50;    // a window that moved more recently than this takes its new colors as they are
     float sdrWhiteNits = 80;   // brightness of SDR white in captured HDR (scRGB) frames
-    bool contentSource = false;  // experiment (M13): whole window content as the light source, not edge samples
-    bool freezeColors = false;  // keep every window's edge colors (Window Peek, Snap Layouts: they show our glow)
+    bool freezeColors = false;  // keep every window's colors (Window Peek, Snap Layouts: they show our glow)
 };
 
 struct GpuTimeStats {
@@ -24,19 +21,19 @@ struct GpuTimeStats {
     unsigned count = 0;
 };
 
-// capture -> edge samples (full res, window-aligned) -> smoothed edge atlas -> emission (1/8 res) -> blurred mip levels
-// -> glow = weighted sum of levels (1/4 res) -> composite to the wallpaper swap chain.
+// capture -> window content averaged per emission texel (1/8 res) -> smoothed per texel -> emission (windows as light
+// sources) -> blurred mip levels -> glow = weighted sum of levels (1/4 res) -> composite to the wallpaper swap chain.
 class Renderer {
 public:
     bool Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND target, const RECT& outputRect, bool hdr);
     void Shutdown();
 
-    // Samples the window edges of the captured frame (which must stay acquired until this returns).
+    // Averages the window content of the captured frame (which must stay acquired until this returns).
     void UploadFrame(ID3D11Texture2D* frame, const WindowTracker::Slots& slots, const GlowSettings& settings);
     void Render(const WindowTracker::Slots& slots, const GlowSettings& settings);
     HRESULT Present();
 
-    // Change detection on the GPU: counts edge samples of the latest uploaded frame that differ from the
+    // Change detection on the GPU: counts content texels of the latest uploaded frame that differ from the
     // ones behind the last rendered glow. The answer arrives later through PollProbe().
     void Probe();
     bool ProbePending() const { return probePending_; }
@@ -82,28 +79,15 @@ private:
     ComPtr<ID3D11Texture2D> frameCopy_;      // only if the capture texture can't be sampled directly
     ComPtr<ID3D11ShaderResourceView> frameSrv_;
     bool frameScRgb_ = false;                // FP16 scRGB (HDR mode) instead of 8-bit sRGB
-    ComPtr<ID3D11Texture2D> atlasTex_;       // smoothed edge colors (what the glow shows)
-    ComPtr<ID3D11RenderTargetView> atlasRtv_;
-    ComPtr<ID3D11ShaderResourceView> atlasSrv_;
-    ComPtr<ID3D11Texture2D> baselineTex_;    // raw edge samples behind the last rendered glow
-    ComPtr<ID3D11RenderTargetView> baselineRtv_;
-    ComPtr<ID3D11ShaderResourceView> baselineSrv_;
-    ComPtr<ID3D11Texture2D> samplesTex_;     // raw edge samples of the latest uploaded frame
-    ComPtr<ID3D11RenderTargetView> samplesRtv_;
-    ComPtr<ID3D11ShaderResourceView> samplesSrv_;
-    ComPtr<ID3D11Texture2D> diffTex_;        // dummy target of the diff pass
-    ComPtr<ID3D11RenderTargetView> diffRtv_;
-    ComPtr<ID3D11ShaderResourceView> diffSrv_;
     ComPtr<ID3D11Texture2D> emitTex_;        // window light sources (padded) + mips
     ComPtr<ID3D11RenderTargetView> emitRtv_;
     ComPtr<ID3D11ShaderResourceView> emitSrv_;
-    // Experiment (M13), emission-sized: frame averaged per texel (latest upload), its copy behind the last glow,
-    // the smoothed one (ping-pong, contentCur_ is current) and the probe's dummy target.
+    // Emission-sized: the frame averaged per texel (latest upload), its copy behind the last glow, the smoothed one
+    // (ping-pong, contentCur_ is current) and the probe's dummy target.
     ComPtr<ID3D11Texture2D> contentTex_, contentBaseTex_, contentSmoothTex_[2], contentDiffTex_;
     ComPtr<ID3D11RenderTargetView> contentRtv_, contentSmoothRtv_[2], contentDiffRtv_;
     ComPtr<ID3D11ShaderResourceView> contentSrv_, contentBaseSrv_, contentSmoothSrv_[2], contentDiffSrv_;
     int contentCur_ = 0;
-    bool contentSource_ = false;  // GlowSettings::contentSource of the last SetParams
     ComPtr<ID3D11Texture2D> tempTex_;        // horizontally blurred levels
     ComPtr<ID3D11RenderTargetView> tempRtvs_[AMBI_BLUR_LEVELS];
     ComPtr<ID3D11ShaderResourceView> tempSrv_;
@@ -119,12 +103,7 @@ private:
     ComPtr<ID3D11Buffer> params_;
     ComPtr<ID3D11Buffer> blurParams_;
     ComPtr<ID3D11SamplerState> linearClamp_;
-    ComPtr<ID3D11SamplerState> linearWrapU_;
-    ComPtr<ID3D11BlendState> emaBlend_;
     ComPtr<ID3D11VertexShader> fullscreenVs_;
-    ComPtr<ID3D11PixelShader> emaPs_;
-    ComPtr<ID3D11PixelShader> edgePs_;
-    ComPtr<ID3D11PixelShader> diffPs_;
     ComPtr<ID3D11PixelShader> emitPs_;
     ComPtr<ID3D11PixelShader> blurPs_;
     ComPtr<ID3D11PixelShader> glowPs_;
@@ -133,7 +112,7 @@ private:
 
     GpuTimer upload_, render_;
     bool profiling_ = false;
-    // Per slot: the latest samples were taken while the window stood still (see UploadFrame).
+    // Per slot: the latest upload was taken while the window stood still (see UploadFrame).
     bool samplesSettled_[AMBI_MAX_WINDOWS]{};
 
     bool hdr_ = false;  // the monitor is in HDR mode
