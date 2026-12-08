@@ -63,10 +63,10 @@ Frame loop of a worker:
 - Vanished windows stay as ghosts (last rect, frozen colors) until faded out over `fade_ms`; reappearing windows fade back in. A fading window also lets the windows below it shine through
 
 ### Window content (`content_ps`, `content_ema_ps`, `content_diff_ps`)
-- Every emission texel (8×8 px) averages, in linear light, the pixels that lie inside some window and don't show our wallpaper; alpha = their share of the texel. Texels are on the screen grid, emission-sized (1/8 res + margin). Inside a window one bilinear tap per 2×2 px (averaged in sRGB: 0.2% off on text), per pixel on window borders
+- Every emission texel (8×8 px) averages, in linear light, the pixels that lie inside some window, outside the band of `inset` px along its edges (title bars, scroll bars; the topmost window at a pixel decides), and don't show our wallpaper; alpha = their share of the texel. Texels are on the screen grid, emission-sized (1/8 res + margin). Inside a window one bilinear tap per 2×2 px (averaged in sRGB: 0.2% off on text), per pixel on window borders
 - Uploads redo only the dirty rects (scissor) when the windows and the frame format match the last upload; mips of the content texture feed the probe
 - Smoothing per texel (ping-pong): the topmost window there picks the blend; alpha stores which window that was, and a texel that now belongs to another window takes the new color as is. A texel without valid pixels keeps its color
-- `emit_ps` reads each window's light from the texel, clamped into the window's on-screen part as of the last upload (parts off the screen, or not captured yet while it moves, extend the nearest content)
+- `emit_ps` lights the whole window with its inner part (without the band) stretched over it: each texel reads the same place relative to the window in the inner rect as of the last upload, clamped into its on-screen part (parts off the screen extend the nearest content)
 - HDR mode: FP16 scRGB pixels × 80 / SDR white, negatives clipped, highlights above SDR white scaled down to it; the SDR white level and the color mode are polled once a second (a mode change rebuilds the worker)
 - Pixels that match the last rendered glow (within 3/255 sRGB) show our wallpaper through the window (not drawn yet,
   fully transparent areas) and are dropped; a texel with none left keeps its color (fresh windows: black)
@@ -118,6 +118,7 @@ Frame loop of a worker:
 | `fps` | 60 | Render rate while something changes, at most the refresh rate (at 30 the glow visibly lags drags) |
 | `intensity` | 1.0 | Glow strength (tray presets 0.6 / 1.0 / 1.5) |
 | `radius` | 140 | Glow spread, px at 100% scaling |
+| `inset` | 24 | Band along window edges left out of the colors (title bar, scroll bars), px at 100% scaling (0 = none); the inner part is stretched over the band |
 | `saturation` | 1.2 | Color saturation boost |
 | `compression` | 1.0 | Tone compression of window colors, 0–6: k = 2^value − 1 (0 = linear) |
 | `smoothing_ms` | 150 | Color smoothing time constant (0 = off) |
@@ -166,6 +167,7 @@ tools/remote/                 # remote bench on a test PC (bench.py, agent.ps1, 
 | M13 experiment: whole window content as the light source | ✅ measured 2026-12-07 (branch `exp/content-source`); adopted in M15 |
 | M14 spike: per-window capture (WGC) | ⏸ measured 2026-12-07 (branch `exp/wgc-spike`); deferred until Windows 10 is out of servicing |
 | M15 whole windows as the light source, Windows 10 and 11 | 🔶 steps 1-8 done 2026-12-08 on branch `content-glow`; awaiting the user's checks by eye (see step 7) |
+| M16 window edge band (title bar, scroll bars) left out of the light source | ✅ done 2026-12-08 (variant D: inner part stretched); next: drag flicker of the stretched read (see M16) |
 
 Work one item at a time: finish, verify with the user, commit, then the next.
 
@@ -642,7 +644,8 @@ Steps (one at a time: build, verify with the user, commit):
    Done 2026-12-08: Store MinVersion 10.0.19041.0; README.txt, release notes and §1 name Windows 10 2004+ (Windows
    10 untested); `app.manifest` already lists the Windows 10 GUID; the exe imports nothing newer. CI runs
    `.github/screenshot.ps1` after the smoke test (two colored test windows, HaloWall, PNG of the primary screen,
-   artifact `screenshot`); checked locally, not yet on the runner (needs a push)
+   artifact `screenshot`, with HaloWall's log in the step output; on the runner the agent's windows are minimized
+   first). User checked the runner's screenshot 2026-12-08: the glow shows on the classic attach path
 7. **Measure**: N100 bench `main` vs this branch (idle, drag, color, center, caret if added), this PC A/B by eye
    (`build/compare`), HDR on this PC.
    2026-12-08, N100 2560×1600 60 Hz, variant `on` / `log`, main (3adddc6, edges) → M15; results `*-m15-main`,
@@ -662,6 +665,40 @@ Steps (one at a time: build, verify with the user, commit):
    Done 2026-12-08: PLAN §1-§5 describe content only (§2 frame loop, §3 window content); README.txt and release notes
    name Windows 10; the settings window lost "Edge depth" (step 2); the privacy policy already says "screen content",
    unchanged
+
+### M16: leave a band along window edges out of the light source
+User request 2026-12-08: title bars, scroll bars and frames tint the glow; leave the outer `inset` px (at 100%
+scaling, × DPI) of every window, all four sides alike, out of the colors. User decisions: one value for all sides;
+the old `inset` key comes back with this meaning (default 24 as before, 0 = off; old config files keep their value).
+- Inner rect = window rect shrunk by `inset` per side; a window narrower than 2 × `inset` + 8 px keeps 8 px in the middle
+- `content_ps`: a pixel counts if the topmost window holding it holds it in its inner rect (a band also hides the
+  windows below it). Texels wholly in a band get alpha 0: smoothing keeps their color, the probe sees no change
+  (title bar changes no longer render)
+- `emit_ps`: the whole window still emits; it reads its inner part stretched over the whole window (each emission
+  texel reads the same place relative to the window in the inner rect of its last-upload rect). Factor 1.04 for a
+  1920 px window and 40 px, 1.67 for 500 px and 100 px. Cost unchanged: one content read per window per texel
+- Variants compared by the user (temporary key `inset_light`, pictures from a Python model of the texels; removed):
+  band dark (only the inner rect emits: weaker, smaller glow), nearest inner color (an edge row smeared over the
+  band), inner strip moved outward by the band width (patterns near the edge repeat), inner part stretched (chosen)
+- A band narrower than the title bar (24 px vs ~32 px at 100%) leaves the rest of the title bar in the colors, and
+  stretching spreads it; apps with tabs or ribbons have taller title areas. Default left at 24 (not decided)
+- Settings window: slider "Edge trim" 0-100 px in the Glow group
+- Side effect: content reads follow the window (relative to it) instead of the screen position clamped into the
+  last-upload rect
+- Drag check 2026-12-08, `tools/glow_probe.py drag --mouse` (600×300 window, 600 px/s, 1920×1080, user config
+  `inset=24`, `radius=75`, `smoothing_ms=10`), HEAD 696608e → M16, two runs each, flicker rms (sRGB 0-255):
+
+| Window | Sides | Before | After |
+|---|---|---|---|
+| solid | top / bottom | 0.02-0.03 | 0.02-0.03 |
+| solid | left / right | 0.31-0.92 | 0.60-0.86 |
+| color blocks | top / bottom | 0.25-0.29 | 0.36-0.45 |
+| color blocks | left / right | 2.15-2.31 | 2.27-2.36 |
+
+  Solid: no change (sides vary ±0.3 between runs). Top mean 75 → 80 on the solid window: the title bar left the colors.
+  **Next:** blocks top/bottom rose a little in both runs. Suspected cause (not verified): the stretched read takes
+  whole 8 px texels, so with a factor of 1.09 some texel is read twice and where depends on the window's position.
+  Check by eye, then try a bilinear read (still one tap; keep it inside the inner texel centers)
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design

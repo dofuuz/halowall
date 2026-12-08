@@ -20,6 +20,8 @@ constexpr wchar_t kDefaultFile[] =
     L"intensity=1.0\r\n"
     L"; glow spread in px at 100% display scaling\r\n"
     L"radius=140\r\n"
+    L"; band along window edges (title bar, scroll bars) left out of the glow colors, px at 100% (0 = none)\r\n"
+    L"inset=24\r\n"
     L"; color saturation boost (1 = as is)\r\n"
     L"saturation=1.2\r\n"
     L"; tone compression of window colors (0-6, 0 = linear): brightness is evened out toward middle gray;\r\n"
@@ -134,6 +136,7 @@ Config ConfigFile::Load() const {
     c.fps = std::clamp(static_cast<int>(GetPrivateProfileIntW(kSection, L"fps", c.fps, p)), 10, 240);
     c.intensity = ReadFloat(p, L"intensity", c.intensity, 0, 4);
     c.radius = ReadFloat(p, L"radius", c.radius, 10, 1000);
+    c.inset = ReadFloat(p, L"inset", c.inset, 0, 200);
     c.saturation = ReadFloat(p, L"saturation", c.saturation, 0, 3);
     c.compression = ReadFloat(p, L"compression", c.compression, 0, 6);
     c.smoothingMs = ReadFloat(p, L"smoothing_ms", c.smoothingMs, 0, 5000);

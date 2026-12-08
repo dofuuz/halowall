@@ -140,6 +140,7 @@ void DisplayWorker::Teardown() {
 
 void DisplayWorker::ApplyConfig() {
     glow_.radius = config_.radius * dpiScale_;
+    glow_.inset = config_.inset * dpiScale_;
     glow_.intensity = config_.intensity;
     glow_.saturation = config_.saturation;
     glow_.compression = config_.compression;

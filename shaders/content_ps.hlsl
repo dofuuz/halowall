@@ -1,8 +1,9 @@
 #include "capture.hlsli"
 
 // The captured frame averaged into an emission-sized texture: whole windows are the light source. Texel =
-// AMBI_EMIT_SCALE^2 px in linear light, averaged over the pixels that lie inside some window and don't show our
-// wallpaper (see-through windows); alpha: their share of the texel.
+// AMBI_EMIT_SCALE^2 px in linear light, averaged over the pixels that lie inside some window (but not in the band
+// along its edges: title bars, scroll bars) and don't show our wallpaper (see-through windows); alpha: their share
+// of the texel.
 static const uint kMaxPartial = 8;  // windows that only partly cover a texel, checked per pixel
 
 float4 main(VsOut i) : SV_Target {
@@ -11,18 +12,27 @@ float4 main(VsOut i) : SV_Target {
     if (any(lo < 0) || any(lo >= screen)) return 0;  // margin: nothing captured there
     const int2 hi = min(lo + AMBI_EMIT_SCALE, screen);
 
-    // Windows touching the texel; one covering it whole makes every pixel count.
+    // Windows touching the texel, topmost first, down to one that covers it whole (the rest is hidden). A pixel counts
+    // if the topmost window holding it holds it in its inner rect (outside the band along its edges, see InnerRect).
     uint partial[kMaxPartial];
     uint n = 0;
-    bool whole = false;
-    [loop] for (uint k = 0; k < windowCount && !whole; ++k) {
+    bool covered = false;  // the last window in `partial` covers the texel
+    [loop] for (uint k = 0; k < windowCount && !covered; ++k) {
         uint slot = zOrder[k >> 2][k & 3];
         float4 r = rects[slot];
         if (any(float2(hi) <= r.xy) || any(float2(lo) >= r.zw)) continue;
-        if (all(float2(lo) >= r.xy) && all(float2(hi) <= r.zw)) whole = true;
-        else if (n < kMaxPartial) partial[n++] = slot;
+        covered = all(float2(lo) >= r.xy) && all(float2(hi) <= r.zw);
+        if (n < kMaxPartial) partial[n++] = slot;
+        else covered = false;  // too many: the pixels under none of the listed ones don't count
     }
-    if (!whole && n == 0) return 0;
+    if (n == 0) return 0;
+    // Every pixel counts: the covering window's inner rect holds the texel, and nothing above it has a band here
+    // (without bands, windows above only add pixels that count anyway).
+    bool whole = false;
+    if (covered) {
+        float4 ir = InnerRect(rects[partial[n - 1]]);
+        whole = all(float2(lo) >= ir.xy) && all(float2(hi) <= ir.zw) && (n == 1 || inset <= 0);
+    }
 
     float3 c = 0;
     uint valid = 0, total = 0;
@@ -47,10 +57,13 @@ float4 main(VsOut i) : SV_Target {
             [loop] for (int x = lo.x; x < hi.x; ++x) {
                 ++total;
                 float2 center = float2(x, y) + 0.5;
-                bool inside = whole;
-                for (uint j = 0; j < n && !inside; ++j) {
+                bool inside = false;
+                for (uint j = 0; j < n; ++j) {
                     float4 r = rects[partial[j]];
-                    inside = all(center >= r.xy) && all(center < r.zw);
+                    if (any(center < r.xy) || any(center >= r.zw)) continue;
+                    float4 ir = InnerRect(r);
+                    inside = all(center >= ir.xy) && all(center < ir.zw);
+                    break;
                 }
                 if (!inside) continue;
                 float3 raw = frame.Load(int3(clamp(int2(x, y), 0, last), 0)).rgb;

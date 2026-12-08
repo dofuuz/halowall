@@ -9,6 +9,8 @@ cbuffer Params : register(b0) {
     float  scRgbScale;    // captured frame is scRGB (HDR mode): factor that makes SDR white 1; 0 = 8-bit sRGB
     uint   windowCount;   // valid entries in zOrder
     uint   hdrOutput;     // 1: HDR mode (10-bit back buffer, see composite_ps)
+    float  inset;         // band along window edges left out of the colors, output px
+    uint3  pad;
     float4 levelWeights[AMBI_MAX_LEVELS / 4];  // glow = sum of blurred levels times these
     uint4  zOrder[AMBI_MAX_WINDOWS / 4];       // slot indices, topmost window first
     float4 rects[AMBI_MAX_WINDOWS];     // l, t, r, b in output px; r <= l means empty slot
@@ -34,6 +36,12 @@ int TopSlotAt(float2 p) {
         if (all(p >= r.xy) && all(p < r.zw)) return (int)slot;
     }
     return -1;
+}
+
+// A window's rect without the band along its edges; at least 8 px stay in the middle of a small window.
+float4 InnerRect(float4 r) {
+    float2 d = clamp((r.zw - r.xy) * 0.5 - 4, 0, inset);
+    return float4(r.xy + d, r.zw - d);
 }
 
 // Emission / content texel -> output px (texel centers for pos.xy of a pixel shader).

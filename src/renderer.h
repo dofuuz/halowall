@@ -11,6 +11,7 @@ struct GlowSettings {
     float intensity = 1.0f;
     float saturation = 1.2f;
     float compression = 1.0f;  // tone compression of window colors, log2(k + 1) (0 = linear)
+    float inset = 24;          // band along window edges left out of the colors, px
     float emaAlpha = 1.0f;     // per-render blend factor toward newly captured window colors
     unsigned settleMs = 50;    // a window that moved more recently than this takes its new colors as they are
     float sdrWhiteNits = 80;   // brightness of SDR white in captured HDR (scRGB) frames

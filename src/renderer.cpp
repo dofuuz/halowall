@@ -26,6 +26,8 @@ struct alignas(16) GpuParams {
     float scRgbScale;
     uint32_t windowCount;
     uint32_t hdrOutput;
+    float inset;
+    uint32_t pad[3];
     float levelWeights[AMBI_MAX_LEVELS];
     uint32_t zOrder[AMBI_MAX_WINDOWS];
     float rects[AMBI_MAX_WINDOWS][4];
@@ -344,6 +346,7 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     p.saturation = s.saturation;
     p.compression = std::exp2(s.compression) - 1;  // exponential: each step of 1 doubles k + 1
     p.hdrOutput = hdr_;
+    p.inset = s.inset;
     p.scRgbScale = frameScRgb_ ? 80 / s.sdrWhiteNits : 0;
     memcpy(p.levelWeights, levelWeights_, sizeof levelWeights_);
     for (uint32_t i = 0; i < AMBI_MAX_WINDOWS; ++i)
