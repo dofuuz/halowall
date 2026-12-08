@@ -13,7 +13,7 @@ set(SHADER_OUT ${CMAKE_BINARY_DIR}/shaders)
 file(MAKE_DIRECTORY ${SHADER_OUT})
 set(SHADER_HEADERS)
 foreach(entry fullscreen_vs:vs_5_0 content_ps:ps_5_0 content_ema_ps:ps_5_0 content_diff_ps:ps_5_0 emit_ps:ps_5_0
-              blur_ps:ps_5_0 glow_ps:ps_5_0 composite_ps:ps_5_0)
+              blur_ps:ps_5_0 down_ps:ps_5_0 glow_ps:ps_5_0 composite_ps:ps_5_0)
   string(REPLACE ":" ";" entry ${entry})
   list(GET entry 0 name)
   list(GET entry 1 profile)

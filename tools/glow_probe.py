@@ -1,13 +1,17 @@
 """Measures how steady the glow around a moving window is.
 
-Opens a solid-color test window, moves it horizontally and screenshots the area around it. The glow above the window
-(away from its corners) should look the same wherever the window is; the script reports its mean brightness per
-screenshot.
+Opens a test window (solid color, color blocks or a dark-mode page), moves it horizontally (or vertically, --axis y)
+and screenshots the area around it. The glow beside the window (away from its corners) should look the same wherever
+the window is; the script reports the mean brightness of bands on its four sides per screenshot.
 
-  scan   step the window, wait for the glow to settle, capture: brightness as a function of position
-  drag   move the window at a constant speed and capture continuously: brightness over time
+  scan     step the window, wait for the glow to settle, capture: brightness as a function of position
+  drag     move the window at a constant speed and capture continuously: brightness over time
+  profile  don't move it: the glow's falloff beside the window (compare builds)
 
-usage: .venv/Scripts/python tools/glow_probe.py scan|drag [--out results.csv] [--speed px/s] ...
+Fine patterns across the motion (text lines in a vertical move: --axis y --color dark) show aliasing in the glow's
+levels (M18).
+
+usage: .venv/Scripts/python tools/glow_probe.py scan|drag|profile [--out results.csv] [--speed px/s] ...
 HaloWall must be running and the desktop around the window visible (--minimize-all hides the other windows and brings
 them back afterwards).
 """
@@ -41,6 +45,16 @@ if color == 'blocks':  # varied content: wrong sampling positions change the col
     for y in range(0, 1200, 48):
         for x in range(0, 2000, 48):
             c.create_rectangle(x, y, x + 48, y + 48, width=0, fill='#%02x%02x%02x' % tuple(random.choice((0, 60, 255)) for _ in range(3)))
+elif color == 'dark':  # dark mode app: #191919 page, #272727 bars, gray text lines
+    import random
+    random.seed(1)
+    c = tk.Canvas(r, highlightthickness=0, bg='#191919')
+    c.pack(fill='both', expand=True)
+    c.create_rectangle(0, 0, 2000, 40, width=0, fill='#272727')
+    c.create_rectangle(0, 40, 250, 1200, width=0, fill='#272727')
+    for y in range(70, 1200, 22):
+        c.create_rectangle(20, y, 20 + random.randint(80, 200), y + 8, width=0, fill='#9a9a9a')
+        c.create_rectangle(280, y, 280 + random.randint(200, 1400), y + 8, width=0, fill='#cccccc')
 else:
     r.configure(bg=color)
 r.mainloop()
@@ -94,7 +108,7 @@ class Probe:
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("mode", choices=["scan", "drag"])
+    p.add_argument("mode", choices=["scan", "drag", "profile"])
     p.add_argument("--out", default="")
     p.add_argument("--color", default="#ff7020", help="window color, or 'blocks' for random colored blocks")
     p.add_argument("--mouse", action="store_true", help="drag: drag the title bar with the mouse (modal move loop)")
@@ -103,6 +117,7 @@ def main():
     p.add_argument("--w", type=int, default=1000)
     p.add_argument("--h", type=int, default=500)
     p.add_argument("--range", type=int, default=600, help="px the window travels")
+    p.add_argument("--axis", choices=["x", "y"], default="x", help="direction the window travels")
     p.add_argument("--step", type=int, default=8, help="scan: px per step")
     p.add_argument("--wait", type=float, default=0.5, help="scan: s to wait after each step")
     p.add_argument("--speed", type=float, default=600, help="drag: px/s")
@@ -131,21 +146,31 @@ def main():
         l, t, r, b = frame_bounds(hwnd)
         w = r - l
         pad = 300
-        area = (l - pad, t - pad, r + a.range + pad, b + pad)
+        ax = a.axis == "y"
+        at = lambda d: (a.x0 + (0 if ax else d), a.y + (d if ax else 0))  # window position after d px
+        area = (l - pad, t - pad, r + pad + (0 if ax else a.range), b + pad + (a.range if ax else 0))
         if a.strip:  # a thin strip through the middle of the window: quick screenshots, only the sides measured
             area = (area[0], (t + b) // 2 - 40, area[2], (t + b) // 2 + 40)
         color = None
         if a.color.startswith("#"):
             color = np.array([int(a.color[i:i + 2], 16) for i in (5, 3, 1)], np.float32)
         probe = Probe(area, band_gap=30, band_depth=120, band_margin=250, color=color)
+        if a.mode == "profile":
+            img = probe.grab()
+            lo, to, ro, bo = l - area[0], t - area[1], r - area[0], b - area[1]
+            dist = [d for d in (5, 20, 50, 100, 150, 200, 250, 300) if d < pad]
+            print("glow beside the still window, sRGB 0-255 (mean of the channels), at", dist, "px")
+            print("  right", [round(float(img[to + 150:bo - 150, ro + d].mean()), 1) for d in dist])
+            print("  above", [round(float(img[to - d, lo + 250:ro - 250].mean()), 1) for d in dist])
+            return
         rows, shots = [], []
         start = time.perf_counter()
         if a.mode == "scan":
             for i, dx in enumerate(list(range(0, a.range + 1, a.step))):
-                move(hwnd, a.x0 + dx, a.y)
+                move(hwnd, *at(dx))
                 time.sleep(a.wait)
                 rect = frame_bounds(hwnd)
-                rows.append((time.perf_counter() - start, rect[0] - l, *probe.bands(probe.grab(), rect)))
+                rows.append((time.perf_counter() - start, rect[1] - t if ax else rect[0] - l, *probe.bands(probe.grab(), rect)))
         else:
             period = 2 * a.range / a.speed
             grab = (l + w // 3, t + 12)  # on the title bar
@@ -160,14 +185,14 @@ def main():
                 ph = ((now - start) % period) / period
                 dx = a.range * (2 * ph if ph < 0.5 else 2 - 2 * ph)
                 if a.mouse:
-                    user32.SetCursorPos(int(grab[0] + dx), grab[1])
+                    user32.SetCursorPos(grab[0] + (0 if ax else int(dx)), grab[1] + (int(dx) if ax else 0))
                 else:
-                    move(hwnd, a.x0 + dx, a.y)
+                    move(hwnd, *at(dx))
                 img = probe.grab()
                 if a.frames:
                     shots.append(img[::2, ::2].astype(np.uint8))
                 rect = frame_bounds(hwnd)
-                rows.append((time.perf_counter() - start, rect[0] - l, *probe.bands(img, rect)))
+                rows.append((time.perf_counter() - start, rect[1] - t if ax else rect[0] - l, *probe.bands(img, rect)))
             if a.mouse:
                 mouse_button(False)
         if len(rows) < 3:

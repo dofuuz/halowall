@@ -31,7 +31,7 @@ Renderer
   upload:  content        full-res frame averaged per 8×8 px inside windows (see-through pixels dropped) → content [1/8 res + margin]
   render:  EMA            content → smoothed content, per texel (blend of its topmost window: fresh/moving as is, frozen 0, otherwise `smoothing_ms`)
            emit           windows as light sources (their content, tone compression, × intensity), 1/8 res + 32-texel margin, front-to-back analytic coverage
-           blur           GenerateMips, then a separable Gaussian (σ = 2 texels) on each level the weights use
+           blur           levels filtered down [1 3 3 1] (`down_ps`), then a separable Gaussian (σ = 2 texels) on each level the weights use
            glow           weighted sum of levels (B-spline upsampling), 1/4 res
            composite      bilinear upscale, sRGB encode, dither → back buffer at 1/2 res (B8G8R8A8; 10-bit in HDR mode), scaled up by DWM
 ```
@@ -64,7 +64,7 @@ Frame loop of a worker:
 
 ### Window content (`content_ps`, `content_ema_ps`, `content_diff_ps`)
 - Every emission texel (8×8 px) averages, in linear light, the pixels that lie inside some window, outside the band of `inset` px along its edges (title bars, scroll bars; the topmost window at a pixel decides), and don't show our wallpaper; alpha = their share of the texel. Texels are on the screen grid, emission-sized (1/8 res + margin). Inside a window one bilinear tap per 2×2 px (averaged in sRGB: 0.2% off on text), per pixel on window borders
-- Uploads redo only the dirty rects (scissor) when the windows and the frame format match the last upload; mips of the content texture feed the probe
+- Uploads redo only the dirty rects (scissor) when the windows and the frame format match the last upload; the probe averages 8×8-texel blocks of the content texture
 - Smoothing per texel (ping-pong): the topmost window there picks the blend; alpha stores which window that was, and a texel that now belongs to another window takes the new color as is. A texel without valid pixels keeps its color
 - `emit_ps` lights the whole window with its inner part (without the band) stretched over it: each texel reads the same place relative to the window in the inner rect as of the last upload, clamped into its on-screen part (parts off the screen extend the nearest content)
 - HDR mode: FP16 scRGB pixels × 80 / SDR white, negatives clipped, highlights above SDR white scaled down to it; the SDR white level and the color mode are polled once a second (a mode change rebuilds the worker)
@@ -74,8 +74,9 @@ Frame loop of a worker:
   would smear the old position's colors); the first frame after it settles is uploaded again (the rect queried while
   dragging is often a few px ahead of where DWM drew it)
 
-### Bloom (`emit_ps`, `blur_ps`, `glow_ps`)
+### Bloom (`emit_ps`, `down_ps`, `blur_ps`, `glow_ps`)
 - The whole window interior emits its own content (saturation applied there), so light from neighbouring windows blends
+- Each level is the one above it filtered [1 3 3 1] / 8 per axis (4 bilinear taps), not a 2×2 average: fine patterns across a moving window (text lines in a vertical drag) aliased into the coarse levels and made the glow rise and fall with the window's position (M18)
 - Level weights are fitted on the CPU when `radius` changes: non-negative least squares so that a straight edge fades like `1/(1+x²)` (inverse square), cut smoothly to 0 between 2.5 and 4 radii (fitted over 0–6 radii), weighted toward the dim tail
 - Tone compression of each window's color before the blur, `c · (1 + 0.18k) / (1 + k · luma(c))` with k = 2^`compression` − 1: evens brightness out toward middle gray, keeps hue, and scales the whole glow, tail included (compressing after the blur only dimmed the bright core, not the reach)
 - Small windows glow weaker and shorter (little emitting area; accepted)
@@ -699,6 +700,81 @@ the old `inset` key comes back with this meaning (default 24 as before, 0 = off;
   **Next:** blocks top/bottom rose a little in both runs. Suspected cause (not verified): the stretched read takes
   whole 8 px texels, so with a factor of 1.09 some texel is read twice and where depends on the window's position.
   Check by eye, then try a bilinear read (still one tap; keep it inside the inner texel centers)
+
+### M18: glow that follows the grid while a window is dragged
+User report 2026-12-08: since M15 a dragged window's glow shrinks at some positions and grows at others, as if it
+reacted to a grid much coarser than 8 px. Only vertical drags, and mostly dark-mode windows (#191919 / #272727
+backgrounds with text); the 48 px color-block test window hardly shows it.
+
+Measured (this PC, 4K, user config `inset=0`, `radius=75`; `glow_probe.py --axis y --color dark`: #191919 page,
+#272727 bars, gray text lines 8 px every 22 px; scan = step 4 px, settle, band means; peak-to-peak sRGB):
+- Vertical scan, dark window: top / bottom / left / right 3.3 / 4.5 / 0.6 / 1.6; horizontal scan ≤ 0.2 on the sides
+  parallel to the motion. Color blocks: about 1.4 both ways. Static, so it isn't drag lag
+- Not the see-through check (M10): with `ShowsWallpaper` forced off the numbers stay the same
+- Cause: text lines are a fine pattern across the motion only for vertical moves (22 px period); the box mips alias
+  it into slow beats at the coarse levels. The 1D model with that content gives the same size (p-p 3.5-4.7) and
+  ~0 with a Gaussian pyramid
+
+Step 1 built 2026-12-08 (uncommitted): `down_ps` averages blurred level k 2×2 into emission level k+1
+(`GenerateMips` gone, emission texture has an RTV per level), `FitLevelWeights` takes per-level sigma from the
+variance recurrence (level 0: 4 + 1/12; next: (v + 1/4)/4 + 4; + 1/3 for the B-spline; → 2.10, 2.32, 2.37...).
+- Vertical scan, dark window: 3.3 / 4.5 / 0.6 / 1.6 → 0.4 / 1.4 / 0.1 / 0.4
+- Vertical mouse drag, dark window, sides (rms flicker): 0.56 / 0.99 → 0.51 / 0.92 (unchanged: capture lag shifts
+  the text lines under the rect; a horizontal drag doesn't change horizontal lines)
+- Falloff, solid #b0b0b0 window, right of it at 5 / 50 / 100 / 150 / 200 / 300 / 400 px: before 142 / 130 / 95 / 68
+  / 47 / 16 / 1.4, after 146 / 132 / 93 / 63 / 42 / 16 / 2.8 (mid range up to 5 dimmer, tail a little longer)
+- A/B: `build/compare/run-before.cmd` = b3f7893, `run-after.cmd` = step 1. User checked by eye 2026-12-08: improved
+- GPU: only 2 levels carry weight (radius 75: levels 2, 3; default 140: 3, 4), so before only those were blurred;
+  the Gaussian pyramid also blurs every level above them, level 0 included (blur work ~17× at radius 75). This PC
+  (RTX 5070 Ti, 4K, `--log`, dark window dragged): render 0.049 → 0.054 ms avg. N100 not measured
+- Cheaper alternative (model, `tools/glow_model.py`): level k+1 = raw level k filtered [1 3 3 1] / 8 per axis
+  (4 bilinear taps), blur only weighted levels as before. Text content p-p 4.7 → 0.3 (Gaussian pyramid: 0.3), and
+  level sigma stays ~2.14 (box 2.10, Gaussian 2.33) so the falloff hardly changes (weights 1.13 / 1.16 vs box
+  1.02 / 1.25, Gaussian 1.70 / 0.71)
+- **Switched to tent** (user decision 2026-12-08): `down_ps` reads one level through its own SRV (`emitLevelSrvs_`)
+  with 4 bilinear taps at ±0.75 texel; only weighted levels are blurred again; `FitLevelWeights` variance recurrence
+  v' = (v + 3/4) / 4 before each blur (level sigma 2.10, 2.13, 2.14...). `MakeTarget` lost its unused `mips` flag.
+  This PC, b3f7893 → tent:
+  - vertical scan, dark window, p-p top / bottom / left / right: 3.3 / 4.6 / 0.6 / 1.6 → 0.5 / 1.5 / 0.1 / 0.4
+  - falloff right of a #b0b0b0 window at 5 / 50 / 100 / 150 / 250 px: 142 / 130 / 95 / 68 / 30 → 142 / 130 / 95 /
+    67 / 29 (unchanged)
+  - render GPU 0.045 → 0.040 ms avg (dark window dragged, `--log`)
+  - N100 (2560×1600 119 Hz, 26300, variants on / log, results `*-m18-before`, `*-m18-tent`): HaloWall GPU % drag
+    11.8 / 11.7 → 11.3 / 11.4, color 11.1 / 11.5 → 10.1 / 11.7, center 12.2 / 12.7 → 10.8 / 11.7; GPU total within
+    ±5 (DWM varies); render ms on the N100 swing 1.2-7 ms per 2 s in both (queued behind DWM): no increase seen
+- Tools kept: `glow_probe.py --axis y`, `--color dark`, mode `profile` (falloff beside a still window);
+  `glow_model.py` (the 1D model: content, mips box / gauss / tent, nearest / bilinear read, inset, radius)
+
+1D model of the pipeline (emission with exact coverage, box mips, blur sigma 2 per level, B-spline upsampling,
+weights fitted for `radius` 75, inset 24; a 600 px window moved through 64 px positions; glow beside the window at
+10-250 px; std over positions, sRGB 0-255; script only in the session scratchpad, `grid_sim.py` / `grid_sim2.py`):
+
+| Window | Mips | Content read | std near (10-30 px) | std far (150-250 px) | peak-to-peak far |
+|---|---|---|---|---|---|
+| solid | box (now) | – | 0.1-0.2 | 0.65-0.8 | 2.3-2.7 |
+| 12 px stripes | box (now) | nearest (now) | 1.3-1.5 | 1.0-1.2 | 3.5-4.5 |
+| 12 px stripes | box (now) | bilinear | 0.4-0.95 | 1.0-1.1 | 3.4-3.8 |
+| 12 px stripes | box (now) | window-aligned texels + bilinear | 0.5-1.0 | 1.0-1.1 | 3.6-3.9 |
+| solid | chained | – | 0.00-0.01 | 0.01-0.02 | 0.1 |
+| 12 px stripes | chained | nearest | 0.8-1.3 | 0.3-0.7 | 0.9-1.8 |
+| 12 px stripes | chained | bilinear | 0.03-0.04 | 0.01 | 0.0-0.1 |
+
+Two causes, both shift-variant sampling on the 8 px screen grid:
+- **Mips (far glow, every window, also before M15)**: `GenerateMips` box-averages the unblurred emission; the coarse
+  levels alias, so the far glow rises and falls with the window's position against the 2^k texel grid (period up
+  to 512 px). Fix: a Gaussian pyramid, level k+1 = 2×2 average of *blurred* level k (the blur results exist
+  already; one small downsample pass per level replaces `GenerateMips`). Level sigma becomes ~2.3 texels instead of
+  ~2.1: `kLevelSigma` in `FitLevelWeights` is refitted so the falloff stays `1/(1+x²)`
+- **Content read (near glow, since M15/M16)**: `emit_ps` reads the stretched content with `Load` (nearest texel);
+  which texel an emission texel reads jumps with the window's position. Fix: a bilinear read (still one tap),
+  clamped between the centers of the inner rect's first and last texels (M16 "Next")
+- Aligning content texels with each window (per-window phase) was modelled too: no gain over bilinear, dropped
+
+Steps (one at a time: build, verify with the user, commit):
+1. **Gaussian pyramid** (blurred level k → level k+1), refit `kLevelSigma`; check the falloff shape and the N100
+   GPU cost (bench `drag`, `color`). Done 2026-12-08 as the tent filter instead (above); user checked by eye
+2. **Bilinear content read** in `emit_ps`
+3. Measure: `tools/glow_probe.py drag --mouse` before/after (solid, color blocks), user's eye check
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design

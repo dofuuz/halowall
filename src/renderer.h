@@ -83,9 +83,10 @@ private:
     ComPtr<ID3D11Texture2D> frameCopy_;      // only if the capture texture can't be sampled directly
     ComPtr<ID3D11ShaderResourceView> frameSrv_;
     bool frameScRgb_ = false;                // FP16 scRGB (HDR mode) instead of 8-bit sRGB
-    ComPtr<ID3D11Texture2D> emitTex_;        // window light sources (padded) + mips
-    ComPtr<ID3D11RenderTargetView> emitRtv_;
+    ComPtr<ID3D11Texture2D> emitTex_;  // window light sources (padded); level i + 1: level i filtered down (down_ps)
+    ComPtr<ID3D11RenderTargetView> emitRtvs_[AMBI_BLUR_LEVELS];
     ComPtr<ID3D11ShaderResourceView> emitSrv_;
+    ComPtr<ID3D11ShaderResourceView> emitLevelSrvs_[AMBI_BLUR_LEVELS];  // one level each, read while the next is drawn
     // Emission-sized: the frame averaged per texel (latest upload), its copy behind the last glow, the smoothed one
     // (ping-pong, contentCur_ is current) and the probe's dummy target.
     ComPtr<ID3D11Texture2D> contentTex_, contentBaseTex_, contentSmoothTex_[2], contentDiffTex_;
@@ -119,6 +120,7 @@ private:
     ComPtr<ID3D11VertexShader> fullscreenVs_;
     ComPtr<ID3D11PixelShader> emitPs_;
     ComPtr<ID3D11PixelShader> blurPs_;
+    ComPtr<ID3D11PixelShader> downPs_;
     ComPtr<ID3D11PixelShader> glowPs_;
     ComPtr<ID3D11PixelShader> compositePs_;
     ComPtr<ID3D11PixelShader> contentPs_, contentEmaPs_, contentDiffPs_;

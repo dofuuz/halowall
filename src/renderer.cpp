@@ -10,6 +10,7 @@
 #include "content_diff_ps.h"
 #include "content_ema_ps.h"
 #include "content_ps.h"
+#include "down_ps.h"
 #include "emit_ps.h"
 #include "fullscreen_vs.h"
 #include "glow_ps.h"
@@ -47,14 +48,19 @@ struct alignas(16) BlurParams {
 constexpr UINT kOutputDiv = 2;
 
 // Picks per-level weights so a window edge (a half plane of light) fades as 1 / (1 + (d / radius)^2).
-// Blur level i is close to a Gaussian with sigma = kLevelSigma * texel size of that level (blur sigma 2 texels,
-// plus the box filters of emission and mips and the B-spline upsampling); its response at distance d from a
-// straight edge is erfc(d / (sigma * sqrt 2)) / 2. Non-negative least squares, weighted toward the dim tail
-// where errors show most on black.
+// Blur level i is close to a Gaussian with sigma = levelSigma[i] texels of that level: level 0 is the emission (a box
+// of one texel), level i + 1 is level i filtered [1 3 3 1] / 8 (down_ps), each blurred with sigma 2, and the B-spline
+// upsampling adds its own spread. Its response at distance d from a straight edge is erfc(d / (sigma * sqrt 2)) / 2.
+// Non-negative least squares, weighted toward the dim tail where errors show most on black.
 void FitLevelWeights(float radius, float (&weights)[AMBI_MAX_LEVELS]) {
     constexpr int kSamples = 96;
     constexpr int kLevels = AMBI_BLUR_LEVELS;
-    const double kLevelSigma = std::sqrt(4.0 + 1.0 / 12 + 1.0 / 3);
+    double levelSigma[kLevels];
+    double variance = 1.0 / 12;  // level i before its blur, in its texels^2
+    for (int i = 0; i < kLevels; ++i) {
+        levelSigma[i] = std::sqrt(variance + 4.0 + 1.0 / 3);  // + blur + B-spline
+        variance = (variance + 3.0 / 4) / 4;                  // [1 3 3 1] / 8, half the resolution
+    }
     double g[kLevels][kLevels]{}, h[kLevels]{};
     for (int j = 0; j < kSamples; ++j) {
         const double d = 6.0 * radius * j / (kSamples - 1);
@@ -64,7 +70,7 @@ void FitLevelWeights(float radius, float (&weights)[AMBI_MAX_LEVELS]) {
         const double w2 = 1 / ((target + 0.05) * (target + 0.05));
         double a[kLevels];
         for (int i = 0; i < kLevels; ++i)
-            a[i] = 0.5 * std::erfc(d / (kLevelSigma * AMBI_EMIT_SCALE * std::exp2(i) * std::sqrt(2.0)));
+            a[i] = 0.5 * std::erfc(d / (levelSigma[i] * AMBI_EMIT_SCALE * std::exp2(i) * std::sqrt(2.0)));
         for (int i = 0; i < kLevels; ++i) {
             h[i] += w2 * a[i] * target;
             for (int k = 0; k < kLevels; ++k) g[i][k] += w2 * a[i] * a[k];
@@ -107,19 +113,18 @@ bool MakeLevels(ID3D11Device* dev, UINT w, UINT h, DXGI_FORMAT format, Microsoft
     return true;
 }
 
-bool MakeTarget(ID3D11Device* dev, UINT w, UINT h, DXGI_FORMAT format, bool mips,
+bool MakeTarget(ID3D11Device* dev, UINT w, UINT h, DXGI_FORMAT format,
                 Microsoft::WRL::ComPtr<ID3D11Texture2D>& tex, Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& rtv,
                 Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& srv) {
     D3D11_TEXTURE2D_DESC td{};
     td.Width = w;
     td.Height = h;
-    td.MipLevels = mips ? 0 : 1;
+    td.MipLevels = 1;
     td.ArraySize = 1;
     td.Format = format;
     td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    td.MiscFlags = mips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
     return SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &tex)) &&
            SUCCEEDED(dev->CreateRenderTargetView(tex.Get(), nullptr, &rtv)) &&  // mip 0
            SUCCEEDED(dev->CreateShaderResourceView(tex.Get(), nullptr, &srv));
@@ -179,21 +184,29 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         return false;
 
     constexpr DXGI_FORMAT kHalf4 = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    if (!MakeTarget(dev_.Get(), smallWidth_, smallHeight_, kHalf4, false, glowTex_, glowRtv_, glowSrv_) ||
-        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, true, emitTex_, emitRtv_, emitSrv_) ||
-        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentTex_, contentRtv_, contentSrv_) ||
-        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentSmoothTex_[0], contentSmoothRtv_[0],
+    if (!MakeTarget(dev_.Get(), smallWidth_, smallHeight_, kHalf4, glowTex_, glowRtv_, glowSrv_) ||
+        !MakeLevels(dev_.Get(), emitWidth_, emitHeight_, kHalf4, emitTex_, emitRtvs_, emitSrv_) ||
+        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, contentTex_, contentRtv_, contentSrv_) ||
+        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, contentSmoothTex_[0], contentSmoothRtv_[0],
                     contentSmoothSrv_[0]) ||
-        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentSmoothTex_[1], contentSmoothRtv_[1],
+        !MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, contentSmoothTex_[1], contentSmoothRtv_[1],
                     contentSmoothSrv_[1]) ||
         !MakeTarget(dev_.Get(), emitWidth_ >> AMBI_PROBE_LEVEL, emitHeight_ >> AMBI_PROBE_LEVEL,
-                    DXGI_FORMAT_R8_UNORM, false, contentDiffTex_, contentDiffRtv_, contentDiffSrv_) ||
+                    DXGI_FORMAT_R8_UNORM, contentDiffTex_, contentDiffRtv_, contentDiffSrv_) ||
         !MakeLevels(dev_.Get(), emitWidth_, emitHeight_, kHalf4, tempTex_, tempRtvs_, tempSrv_) ||
         !MakeLevels(dev_.Get(), emitWidth_, emitHeight_, kHalf4, blurTex_, blurRtvs_, blurSrv_))
         return false;
+    for (UINT i = 0; i < AMBI_BLUR_LEVELS; ++i) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+        sd.Format = kHalf4;
+        sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        sd.Texture2D.MostDetailedMip = i;
+        sd.Texture2D.MipLevels = 1;
+        if (FAILED(dev_->CreateShaderResourceView(emitTex_.Get(), &sd, &emitLevelSrvs_[i]))) return false;
+    }
     {  // the baseline is only a copy target
         ComPtr<ID3D11RenderTargetView> unused;
-        if (!MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, false, contentBaseTex_, unused, contentBaseSrv_))
+        if (!MakeTarget(dev_.Get(), emitWidth_, emitHeight_, kHalf4, contentBaseTex_, unused, contentBaseSrv_))
             return false;
     }
 
@@ -225,6 +238,7 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     return SUCCEEDED(dev_->CreateVertexShader(g_fullscreen_vs, sizeof g_fullscreen_vs, nullptr, &fullscreenVs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_emit_ps, sizeof g_emit_ps, nullptr, &emitPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_blur_ps, sizeof g_blur_ps, nullptr, &blurPs_)) &&
+           SUCCEEDED(dev_->CreatePixelShader(g_down_ps, sizeof g_down_ps, nullptr, &downPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_glow_ps, sizeof g_glow_ps, nullptr, &glowPs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_composite_ps, sizeof g_composite_ps, nullptr, &compositePs_)) &&
            SUCCEEDED(dev_->CreatePixelShader(g_content_ps, sizeof g_content_ps, nullptr, &contentPs_)) &&
@@ -419,12 +433,14 @@ void Renderer::Render(const WindowTracker::Slots& slots, const GlowSettings& s) 
     }
     ctx_->CopyResource(contentBaseTex_.Get(), contentTex_.Get());  // what this glow was made from, for Probe()
 
-    // Bloom: emit, average down into mips (sizes halve exactly), blur every level, sum them.
-    Pass(emitRtv_.Get(), emitWidth_, emitHeight_, emitPs_.Get(), contentSmoothSrv_[contentCur_].Get(), nullptr);
-    ID3D11RenderTargetView* noRtv = nullptr;  // GenerateMips needs it unbound
-    ctx_->OMSetRenderTargets(1, &noRtv, nullptr);
-    ctx_->GenerateMips(emitSrv_.Get());
-    for (UINT level = 0; level < AMBI_BLUR_LEVELS; ++level) {
+    // Bloom: emit, filter it down level by level (down_ps, sizes halve exactly), blur the levels glow_ps reads, sum them.
+    Pass(emitRtvs_[0].Get(), emitWidth_, emitHeight_, emitPs_.Get(), contentSmoothSrv_[contentCur_].Get(), nullptr);
+    UINT levels = AMBI_BLUR_LEVELS;
+    while (levels > 1 && levelWeights_[levels - 1] <= 0) --levels;
+    for (UINT level = 1; level < levels; ++level)
+        Pass(emitRtvs_[level].Get(), emitWidth_ >> level, emitHeight_ >> level, downPs_.Get(),
+             emitLevelSrvs_[level - 1].Get(), nullptr);
+    for (UINT level = 0; level < levels; ++level) {
         if (levelWeights_[level] <= 0) continue;  // glow_ps doesn't read it
         const UINT w = emitWidth_ >> level, h = emitHeight_ >> level;
         SetBlur(1, 0, level);
