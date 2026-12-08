@@ -4,6 +4,9 @@ param([string]$Exe = 'build/Release/halowall.exe', [string]$Out = 'build/screens
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
+# On the runner its agent's console covers part of the desktop: minimize everything first (never on a dev PC).
+if ($env:GITHUB_ACTIONS) { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1 }
+
 $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $windows = foreach ($w in @(@{ x = 0.15; color = [Drawing.Color]::FromArgb(230, 60, 40) },
                             @{ x = 0.55; color = [Drawing.Color]::FromArgb(40, 120, 230) })) {
