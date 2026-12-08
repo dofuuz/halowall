@@ -197,12 +197,12 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         !MakeLevels(dev_.Get(), emitWidth_, emitHeight_, kHalf4, blurTex_, blurRtvs_, blurSrv_))
         return false;
     for (UINT i = 0; i < AMBI_BLUR_LEVELS; ++i) {
-        D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
-        sd.Format = kHalf4;
-        sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-        sd.Texture2D.MostDetailedMip = i;
-        sd.Texture2D.MipLevels = 1;
-        if (FAILED(dev_->CreateShaderResourceView(emitTex_.Get(), &sd, &emitLevelSrvs_[i]))) return false;
+        D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = kHalf4;
+        view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        view.Texture2D.MostDetailedMip = i;
+        view.Texture2D.MipLevels = 1;
+        if (FAILED(dev_->CreateShaderResourceView(emitTex_.Get(), &view, &emitLevelSrvs_[i]))) return false;
     }
     {  // the baseline is only a copy target
         ComPtr<ID3D11RenderTargetView> unused;

@@ -66,7 +66,7 @@ Frame loop of a worker:
 - Every emission texel (8×8 px) averages, in linear light, the pixels that lie inside some window, outside the band of `inset` px along its edges (title bars, scroll bars; the topmost window at a pixel decides), and don't show our wallpaper; alpha = their share of the texel. Texels are on the screen grid, emission-sized (1/8 res + margin). Inside a window one bilinear tap per 2×2 px (averaged in sRGB: 0.2% off on text), per pixel on window borders
 - Uploads redo only the dirty rects (scissor) when the windows and the frame format match the last upload; the probe averages 8×8-texel blocks of the content texture
 - Smoothing per texel (ping-pong): the topmost window there picks the blend; alpha stores which window that was, and a texel that now belongs to another window takes the new color as is. A texel without valid pixels keeps its color
-- `emit_ps` lights the whole window with its inner part (without the band) stretched over it: each texel reads the same place relative to the window in the inner rect as of the last upload, clamped into its on-screen part (parts off the screen extend the nearest content)
+- `emit_ps` lights the whole window with its inner part (without the band) stretched over it: each texel reads the same place relative to the window in the inner rect as of the last upload, bilinear between the centers of the texels that rect touches (a nearest read jumped a texel as the stretch moved against the grid: M18), clamped into its on-screen part (parts off the screen extend the nearest content)
 - HDR mode: FP16 scRGB pixels × 80 / SDR white, negatives clipped, highlights above SDR white scaled down to it; the SDR white level and the color mode are polled once a second (a mode change rebuilds the worker)
 - Pixels that match the last rendered glow (within 3/255 sRGB) show our wallpaper through the window (not drawn yet,
   fully transparent areas) and are dropped; a texel with none left keeps its color (fresh windows: black)
@@ -699,7 +699,7 @@ the old `inset` key comes back with this meaning (default 24 as before, 0 = off;
   Solid: no change (sides vary ±0.3 between runs). Top mean 75 → 80 on the solid window: the title bar left the colors.
   **Next:** blocks top/bottom rose a little in both runs. Suspected cause (not verified): the stretched read takes
   whole 8 px texels, so with a factor of 1.09 some texel is read twice and where depends on the window's position.
-  Check by eye, then try a bilinear read (still one tap; keep it inside the inner texel centers)
+  Check by eye, then try a bilinear read (still one tap; keep it inside the inner texel centers). Done in M18 step 2
 
 ### M18: glow that follows the grid while a window is dragged
 User report 2026-12-08: since M15 a dragged window's glow shrinks at some positions and grows at others, as if it
@@ -773,8 +773,18 @@ Two causes, both shift-variant sampling on the 8 px screen grid:
 Steps (one at a time: build, verify with the user, commit):
 1. **Gaussian pyramid** (blurred level k → level k+1), refit `kLevelSigma`; check the falloff shape and the N100
    GPU cost (bench `drag`, `color`). Done 2026-12-08 as the tent filter instead (above); user checked by eye
-2. **Bilinear content read** in `emit_ps`
-3. Measure: `tools/glow_probe.py drag --mouse` before/after (solid, color blocks), user's eye check
+2. **Bilinear content read** in `emit_ps`. Done 2026-12-08, user checked by eye. User report 2026-12-08: with `inset=24` the glow's brightness wavers in
+   drags. Built (uncommitted): `SampleLevel` between texel centers, clamped between the centers of the first and
+   last texels the inner rect touches. This PC (4K, radius 75), 5e4df06 → bilinear:
+   - scan 2 px steps over 128 px, p-p top / bottom / left / right: dark vertical 1.83 / 1.02 / 1.00 / 2.07 →
+     0.43 / 1.18 / 0.11 / 0.47; dark horizontal ≤ 0.34 → ≤ 0.29; blocks ≤ 0.63 → ≤ 0.56
+   - mouse drag 600 px/s, flicker rms, two runs: sides along the motion: dark horizontal drag 1.9-2.0 → 1.6 (inset 0:
+     1.5), dark vertical drag 0.85 / 1.3 → 0.67 / 1.08; blocks, solid unchanged. Leading / trailing bands of a dark
+     vertical drag 1.4-1.8 → 1.8-2.2, within what inset 0 gave (1.7-2.4): capture lag, not the read
+   - Tried and dropped: moving windows taking any valid content color as is (instead of `lerp(old, raw, raw.a)`, the
+     inner edge texels have a small share): no change
+3. Measure: `tools/glow_probe.py drag --mouse` before/after (solid, color blocks), user's eye check. Done with steps 1-2.
+   Left open: the leading / trailing bands of a drag waver by ~2 rms (capture lag, also with `inset=0`)
 
 ### Known items
 - Memory with two monitors exceeds the target (private ~98 MB): each monitor has its own D3D11 device. Sharing one device per adapter needs a multithreaded device/context design

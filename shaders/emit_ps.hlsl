@@ -14,6 +14,9 @@ float4 main(VsOut i) : SV_Target {
     // This texel's footprint in output px.
     float2 lo = (floor(i.pos.xy) - AMBI_EMIT_PAD) * AMBI_EMIT_SCALE;
     float2 hi = lo + AMBI_EMIT_SCALE;
+    uint cw, ch;
+    content.GetDimensions(cw, ch);
+    const float2 contentSize = float2(cw, ch);
 
     // Front to back: each window lights the part of the texel not yet taken by windows above it
     // (exact for one window edge, approximate where several cross one texel; the blur hides that).
@@ -33,11 +36,14 @@ float4 main(VsOut i) : SV_Target {
         float4 cr = InnerRect(contentRects[slot]);
         float2 slo = max(cr.xy, 0), shi = min(cr.zw, screenSize);
         if (any(shi <= slo)) continue;
-        int2 tlo = int2(floor(slo / AMBI_EMIT_SCALE)) + AMBI_EMIT_PAD;
-        int2 thi = int2(ceil(shi / AMBI_EMIT_SCALE)) - 1 + AMBI_EMIT_PAD;
+        // Bilinear between texel centers, kept between the centers of the first and last texels the inner part
+        // touches (the texels around it hold the band or other windows). A nearest read jumped a whole texel as the
+        // stretch moved against the grid, and the glow flickered while the window was dragged.
+        float2 tlo = floor(slo / AMBI_EMIT_SCALE) + 0.5;
+        float2 thi = ceil(shi / AMBI_EMIT_SCALE) - 0.5;
         float2 src = cr.xy + ((lo + hi) * 0.5 - r.xy) / max(r.zw - r.xy, 1) * (cr.zw - cr.xy);
-        int2 t = int2(floor(src / AMBI_EMIT_SCALE)) + AMBI_EMIT_PAD;
-        float3 e = content.Load(int3(clamp(t, tlo, thi), 0)).rgb;
+        float2 t = clamp(src / AMBI_EMIT_SCALE, tlo, thi) + AMBI_EMIT_PAD;
+        float3 e = content.SampleLevel(linearClamp, t / contentSize, 0).rgb;
         e = max(lerp(dot(e, kLuma).xxx, e, saturation), 0);
         // Tone compression of the window's color, before the blur, so its whole glow (tail included) scales.
         // Anchored at middle gray: a color of that luminance keeps it, brighter ones are dimmed and dimmer ones
