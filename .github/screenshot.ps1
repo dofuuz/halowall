@@ -18,7 +18,8 @@ $windows = foreach ($w in @(@{ x = 0.15; color = [Drawing.Color]::FromArgb(230, 
 }
 [Windows.Forms.Application]::DoEvents()
 
-$p = Start-Process $Exe '--seconds 8' -PassThru
+$log = Join-Path (Get-Location) 'build/screenshot.log'
+$p = Start-Process $Exe "--log `"$log`" --seconds 8" -PassThru
 try {
     $until = (Get-Date).AddSeconds(5)  # attach, first frames and the fade-in
     while ((Get-Date) -lt $until) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
@@ -33,3 +34,4 @@ try {
     foreach ($f in $windows) { $f.Close() }
 }
 Write-Output "saved $Out ($($b.Width)x$($b.Height))"
+Get-Content $log
