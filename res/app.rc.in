@@ -41,7 +41,7 @@ EXSTYLE WS_EX_APPWINDOW
 CAPTION "HaloWall Settings"
 FONT 9, "Segoe UI", 400, 0, 1
 BEGIN
-    AUTOCHECKBOX "&Ambient light", IDC_ENABLED, 10, 8, 120, 10, WS_TABSTOP
+    CHECKBOX "Start with &Windows", IDC_AUTOSTART, 10, 8, 120, 10, WS_TABSTOP
 
     GROUPBOX "Glow", -1, 8, 22, 248, 64
     LTEXT "&Brightness", -1, 16, 37, 56, 9

@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "autostart.h"
 #include "resource.h"
 #include "version.h"
 
@@ -88,7 +89,6 @@ Config SettingsWindow::FileChanged(const Config& loaded) {
     auto merge = [&](auto field) {
         if (loaded.*field != initial_.*field) draft_.*field = loaded.*field;
     };
-    merge(&Config::enabled);
     merge(&Config::fps);
     merge(&Config::exclude);
     for (const Slider& s : kSliders) merge(s.field);
@@ -118,10 +118,14 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
         SetWindowTextW(hwnd_, (std::wstring(L"HaloWall Settings (") + EditionName() + L")").c_str());
         InitControls();
         UpdateControls();
+        UpdateAutostart();
         return TRUE;
     case WM_HSCROLL:
         if (l) SliderMoved(reinterpret_cast<HWND>(l));
         return TRUE;
+    case WM_ACTIVATE:  // may have been changed in Windows Settings meanwhile
+        if (LOWORD(w) != WA_INACTIVE) UpdateAutostart();
+        return FALSE;
     case WM_CLOSE:  // close button, Alt+F4
         AskClose();
         return TRUE;
@@ -137,9 +141,9 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
     const int id = LOWORD(w), code = HIWORD(w);
     const HWND control = reinterpret_cast<HWND>(l);
     switch (id) {
-    case IDC_ENABLED:
-        draft_.enabled = IsDlgButtonChecked(hwnd_, id) == BST_CHECKED;
-        Changed();
+    case IDC_AUTOSTART:  // applies at once, not with OK / Apply
+        ToggleAutostart(hwnd_);
+        UpdateAutostart();
         break;
     case IDC_FPS:
         if (code != CBN_SELCHANGE) break;
@@ -156,7 +160,6 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
     }
     case IDC_DEFAULTS: {
         Config d;
-        d.enabled = draft_.enabled;
         d.exclude = draft_.exclude;
         draft_ = d;
         UpdateControls();
@@ -197,7 +200,6 @@ void SettingsWindow::InitControls() {
 void SettingsWindow::UpdateControls() {
     if (!hwnd_) return;
     updating_ = true;
-    CheckDlgButton(hwnd_, IDC_ENABLED, draft_.enabled ? BST_CHECKED : BST_UNCHECKED);
     for (const Slider& s : kSliders) {
         const float v = draft_.*s.field;
         SendDlgItemMessageW(hwnd_, s.id, TBM_SETPOS, TRUE, s.ToPos(v));
@@ -225,6 +227,12 @@ void SettingsWindow::UpdateControls() {
     updating_ = false;
 }
 
+void SettingsWindow::UpdateAutostart() {
+    const AutostartState state = GetAutostart();
+    CheckDlgButton(hwnd_, IDC_AUTOSTART, state.on ? BST_CHECKED : BST_UNCHECKED);
+    EnableWindow(GetDlgItem(hwnd_, IDC_AUTOSTART), !state.locked);
+}
+
 void SettingsWindow::SliderMoved(HWND slider) {
     const int id = GetDlgCtrlID(slider);
     for (const Slider& s : kSliders) {
@@ -247,7 +255,6 @@ void SettingsWindow::Changed() {
 bool SettingsWindow::Save() {
     bool ok = true;
     auto set = [&](const wchar_t* key, const std::wstring& value) { ok = file_->Set(key, value.c_str()) && ok; };
-    if (draft_.enabled != initial_.enabled) set(L"enabled", draft_.enabled ? L"1" : L"0");
     if (draft_.fps != initial_.fps) set(L"fps", std::to_wstring(draft_.fps));
     if (draft_.exclude != initial_.exclude) set(L"exclude", FormatExclude(draft_.exclude));
     for (const Slider& s : kSliders)

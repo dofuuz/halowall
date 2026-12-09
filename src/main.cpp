@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cwchar>
@@ -31,14 +30,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
-enum : UINT { kCmdToggle = 1, kCmdSettings, kCmdOpenConfig, kCmdAutostart, kCmdAbout, kCmdExit, kCmdPreset0 = 100 };
-
-struct Preset {
-    const wchar_t* label;
-    const wchar_t* value;
-    float intensity;
-};
-constexpr Preset kPresets[] = {{L"Low", L"0.6", 0.6f}, {L"Normal", L"1.0", 1.0f}, {L"High", L"1.5", 1.5f}};
+enum : UINT { kCmdSettings = 1, kCmdOpenConfig, kCmdAbout, kCmdExit };
 
 // GUID_CONSOLE_DISPLAY_STATE (defined here to avoid pulling in initguid.h)
 constexpr GUID kDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
@@ -80,7 +72,6 @@ private:
     void AddTrayIcon();
     void ShowMenu();
     void OpenSettings();
-    void SetEnabled(bool on, bool persist);
     void ApplyConfig();
     void PushState();
     void StartWorkers();
@@ -95,7 +86,6 @@ private:
     std::vector<MonitorInfo> monitors_;
     std::vector<std::unique_ptr<DisplayWorker>> workers_;
 
-    bool enabled_ = true;
     bool locked_ = false;
     bool displayOff_ = false;
     bool restartWorkers_ = false;  // display mode changed: rebuild every monitor
@@ -109,7 +99,6 @@ bool App::Init(HINSTANCE inst) {
     if (configFile_.Open()) Log("config: %ls%ls", configFile_.Path().c_str(), IsPackaged() ? L" (packaged)" : L"");
     else Log("config: could not open %%APPDATA%%\\HaloWall (using defaults)");
     config_ = configFile_.Load();
-    enabled_ = config_.enabled;
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = TrayProc;
@@ -151,27 +140,16 @@ void App::StartWorkers() {
         Log("  [%zu] %ld,%ld %ldx%ld dpi %u", i, m.rect.left, m.rect.top, m.rect.right - m.rect.left,
             m.rect.bottom - m.rect.top, m.dpi);
         workers_.push_back(
-            std::make_unique<DisplayWorker>(static_cast<int>(i), m.handle, config_, enabled_, locked_ || displayOff_));
+            std::make_unique<DisplayWorker>(static_cast<int>(i), m.handle, config_, locked_ || displayOff_));
     }
 }
 
 void App::PushState() {
-    for (auto& w : workers_) w->SetState(enabled_, locked_ || displayOff_);
+    for (auto& w : workers_) w->SetSuspended(locked_ || displayOff_);
 }
 
 void App::ApplyConfig() {
-    if (config_.enabled != enabled_) SetEnabled(config_.enabled, false);
     for (auto& w : workers_) w->SetConfig(config_);
-}
-
-void App::SetEnabled(bool on, bool persist) {
-    enabled_ = on;
-    PushState();
-    if (persist) {
-        config_.enabled = on;
-        configFile_.Set(L"enabled", on ? L"1" : L"0");
-        settings_.Sync(config_);
-    }
 }
 
 void App::OpenSettings() {
@@ -233,51 +211,31 @@ void App::Shutdown() {
 }
 
 void App::ShowMenu() {
-    HMENU presets = CreatePopupMenu();
-    for (UINT i = 0; i < std::size(kPresets); ++i) {
-        const bool current = std::fabs(config_.intensity - kPresets[i].intensity) < 0.01f;
-        AppendMenuW(presets, MF_STRING | (current ? MF_CHECKED : MF_UNCHECKED), kCmdPreset0 + i, kPresets[i].label);
-    }
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kCmdAbout, L"About HaloWall " AMBI_VERSION_WSTRING L"...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (enabled_ ? MF_CHECKED : MF_UNCHECKED), kCmdToggle, L"Ambient light");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"Brightness");
     AppendMenuW(menu, MF_STRING, kCmdSettings, L"Settings...");
     AppendMenuW(menu, MF_STRING, kCmdOpenConfig, L"Open settings file");
-    const AutostartState autostart = GetAutostart();
-    AppendMenuW(menu, MF_STRING | (autostart.on ? MF_CHECKED : MF_UNCHECKED) | (autostart.locked ? MF_GRAYED : 0),
-                kCmdAutostart, L"Start with Windows");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdExit, L"Exit");
 
-    SetMenuDefaultItem(menu, kCmdSettings, FALSE);  // what a double-click does
+    SetMenuDefaultItem(menu, kCmdSettings, FALSE);  // what a left click does
 
     POINT pt;
     GetCursorPos(&pt);
     SetForegroundWindow(tray_);  // so the menu closes when clicking elsewhere
     const UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, 0, tray_, nullptr);
     PostMessageW(tray_, WM_NULL, 0, 0);
-    DestroyMenu(menu);  // also destroys the submenu
+    DestroyMenu(menu);
 
-    if (cmd == kCmdToggle) {
-        SetEnabled(!enabled_, true);
-    } else if (cmd == kCmdSettings) {
+    if (cmd == kCmdSettings) {
         OpenSettings();
     } else if (cmd == kCmdOpenConfig) {
         ShellExecuteW(nullptr, L"open", configFile_.Path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    } else if (cmd == kCmdAutostart) {
-        ToggleAutostart(tray_);
     } else if (cmd == kCmdAbout) {
         ShowAbout();
     } else if (cmd == kCmdExit) {
         if (settings_.AskClose()) PostQuitMessage(0);
-    } else if (cmd >= kCmdPreset0 && cmd < kCmdPreset0 + std::size(kPresets)) {
-        const Preset& p = kPresets[cmd - kCmdPreset0];
-        configFile_.Set(L"intensity", p.value);
-        config_.intensity = p.intensity;  // apply now; the file watcher reloads the same value
-        ApplyConfig();
-        settings_.Sync(config_);
     }
 }
 
@@ -286,7 +244,7 @@ LRESULT CALLBACK App::TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (!app) return DefWindowProcW(h, m, w, l);
     if (m == kTrayMessage) {
         if (l == WM_RBUTTONUP) app->ShowMenu();
-        if (l == WM_LBUTTONDBLCLK) app->OpenSettings();
+        if (l == WM_LBUTTONUP) app->OpenSettings();
         return 0;
     }
     if (m == g_taskbarCreated) {  // Explorer restarted: tray icon and wallpaper layer are gone

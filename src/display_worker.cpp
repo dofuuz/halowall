@@ -44,8 +44,8 @@ bool SnapLayoutsOpen() {
 
 }  // namespace
 
-DisplayWorker::DisplayWorker(int index, HMONITOR monitor, const Config& config, bool enabled, bool suspended)
-    : index_(index), monitor_(monitor), enabled_(enabled), suspended_(suspended), newConfig_(config) {
+DisplayWorker::DisplayWorker(int index, HMONITOR monitor, const Config& config, bool suspended)
+    : index_(index), monitor_(monitor), suspended_(suspended), newConfig_(config) {
     wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     thread_ = std::thread(&DisplayWorker::Run, this);
@@ -68,8 +68,7 @@ void DisplayWorker::SetConfig(const Config& config) {
     SetEvent(wake_);
 }
 
-void DisplayWorker::SetState(bool enabled, bool suspended) {
-    enabled_ = enabled;
+void DisplayWorker::SetSuspended(bool suspended) {
     suspended_ = suspended;
     SetEvent(wake_);
 }
@@ -111,8 +110,7 @@ bool DisplayWorker::Build() {
         return false;
     }
     renderer_.EnableProfiling(LogEnabled());
-    shown_ = enabled_;
-    host_.Show(shown_);
+    host_.Show(true);
 
     UINT dpiX = 96, dpiY = 96;
     GetDpiForMonitor(monitor_, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
@@ -199,13 +197,6 @@ void DisplayWorker::Run() {
             ApplyConfig();
         }
 
-        const bool enabled = enabled_;
-        if (enabled != shown_) {
-            shown_ = enabled;
-            if (built_) host_.Show(enabled);
-            forceUpload_ = true;
-        }
-
         // (Re)build: after Explorer restarts, a lost device, or when the wallpaper window died with Explorer.
         const bool rebuild = rebuild_.exchange(false);
         if (built_ && (rebuild || !IsWindow(host_.Window()))) {
@@ -225,7 +216,7 @@ void DisplayWorker::Run() {
             }
         }
 
-        if (!enabled || suspended_) {
+        if (suspended_) {
             capture_.ResetDuplication();
             forceUpload_ = true;
             Wait(500);

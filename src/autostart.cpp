@@ -89,7 +89,7 @@ void WarnPortableAutostart(HWND owner) {
         L"\n\nOnly one copy runs at a time, and either may start first. To start this Store version only, turn "
         L"the portable one's autostart off:\n"
         L"• Settings > Apps > Startup: switch off the HaloWall entry of the portable version, or\n"
-        L"• exit this copy, run the portable halowall.exe and uncheck \"Start with Windows\" in its tray menu.\n\n"
+        L"• exit this copy, run the portable halowall.exe and uncheck \"Start with Windows\" in its settings window.\n\n"
         L"Open Settings > Apps > Startup now?";
     if (MessageBoxW(owner, text.c_str(), L"HaloWall", MB_YESNO | MB_ICONINFORMATION) == IDYES)
         ShellExecuteW(nullptr, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL);

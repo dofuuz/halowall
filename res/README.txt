@@ -15,14 +15,13 @@ Running
 -------
 1. Put halowall.exe in any folder and run it. Nothing is installed.
 2. A tray icon appears (look in the hidden icons area if you don't see it).
-   - Right-click: settings, turn the light on/off, brightness, open the
-     settings file, start with Windows, exit.
-   - Double-click: open the settings window.
+   - Click: open the settings window.
+   - Right-click: about, settings, open the settings file, exit.
    Your normal wallpaper comes back as soon as the app exits.
 
 Settings
 --------
-Tray menu -> Settings... (or a double-click on the icon). Changes show at once;
+Click the tray icon (or tray menu -> Settings...). Changes show at once;
 OK or Apply saves them, Cancel takes them back.
 Closing the window (or exiting) with unsaved changes asks first.
 
@@ -51,7 +50,8 @@ and the settings window say which one is running. They are separate installs:
 
 Removing it
 -----------
-1. Tray menu: uncheck "Start with Windows" if you checked it, then Exit.
+1. Settings window: uncheck "Start with Windows" if you checked it; then
+   tray menu -> Exit.
 2. Delete halowall.exe and the folder %APPDATA%\HaloWall.
 The Store version is removed like any Store app (Settings -> Apps); its
 settings go with it.

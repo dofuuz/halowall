@@ -13,7 +13,6 @@ constexpr wchar_t kSection[] = L"glow";
 constexpr wchar_t kDefaultFile[] =
     L"; HaloWall settings. Changes apply as soon as the file is saved.\r\n"
     L"[glow]\r\n"
-    L"enabled=1\r\n"
     L"; render rate while something changes (10-240)\r\n"
     L"fps=60\r\n"
     L"; glow brightness (0-4)\r\n"
@@ -132,7 +131,6 @@ Config ConfigFile::Load() const {
     Config c;
     if (path_.empty()) return c;  // never fall back to win.ini
     const wchar_t* p = path_.c_str();
-    c.enabled = GetPrivateProfileIntW(kSection, L"enabled", 1, p) != 0;
     c.fps = std::clamp(static_cast<int>(GetPrivateProfileIntW(kSection, L"fps", c.fps, p)), 10, 240);
     c.intensity = ReadFloat(p, L"intensity", c.intensity, 0, 4);
     c.radius = ReadFloat(p, L"radius", c.radius, 10, 1000);

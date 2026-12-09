@@ -4,7 +4,6 @@
 #include <vector>
 
 struct Config {
-    bool enabled = true;
     int fps = 60;                       // render rate while something changes
     float intensity = 1.0f;
     float radius = 100;                 // glow spread, px at 100% display scaling

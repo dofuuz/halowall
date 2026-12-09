@@ -28,6 +28,7 @@ private:
     INT_PTR Handle(UINT m, WPARAM w, LPARAM l);
     void InitControls();
     void UpdateControls();  // draft_ -> controls
+    void UpdateAutostart(); // checkbox <- the current state (may change outside the app)
     void SliderMoved(HWND slider);
     void Changed();         // draft_ was edited: preview it
     bool Save();

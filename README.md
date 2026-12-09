@@ -18,7 +18,7 @@ Requires Windows 10 (2004 or later) or 11, x64, with a Direct3D 11 GPU.
 
 ## Usage
 
-Use the tray icon: right-click for the menu, double-click for settings. Your normal wallpaper comes back when HaloWall exits.
+Use the tray icon: click for settings, right-click for the menu. Your normal wallpaper comes back when HaloWall exits.
 
 Settings are saved in `%APPDATA%\HaloWall\config.ini`, which explains each one.
 
@@ -38,7 +38,7 @@ Settings are saved in `%APPDATA%\HaloWall\config.ini`, which explains each one.
 - See-through windows may pick up their own glow; add them to `exclude` in the settings
 - HaloWall has no network code; the screen is read only in memory
 
-To remove it: uncheck *Start with Windows* in the tray menu, exit, then delete `halowall.exe` and `%APPDATA%\HaloWall`.
+To remove it: uncheck *Start with Windows* in the settings, exit, then delete `halowall.exe` and `%APPDATA%\HaloWall`.
 
 ## Development
 

@@ -15,15 +15,15 @@
 // a busy one never delays another. Windows glow only on the monitors they are on.
 class DisplayWorker {
 public:
-    DisplayWorker(int index, HMONITOR monitor, const Config& config, bool enabled, bool suspended);
+    DisplayWorker(int index, HMONITOR monitor, const Config& config, bool suspended);
     ~DisplayWorker();  // stops the thread and tears everything down
     DisplayWorker(const DisplayWorker&) = delete;
     DisplayWorker& operator=(const DisplayWorker&) = delete;
 
     // Called from the main thread.
     void SetConfig(const Config& config);
-    void SetState(bool enabled, bool suspended);  // disabled: glow hidden; either: capture released
-    void RequestRebuild();                         // e.g. Explorer restarted
+    void SetSuspended(bool suspended);  // locked or display off: capture released
+    void RequestRebuild();              // e.g. Explorer restarted
 
 private:
     void Run();
@@ -38,7 +38,6 @@ private:
     HANDLE timer_ = nullptr;
     HANDLE wake_ = nullptr;  // auto-reset: state or config changed, or stop
     std::atomic<bool> stop_{false};
-    std::atomic<bool> enabled_;
     std::atomic<bool> suspended_;
     std::atomic<bool> rebuild_{false};
     std::mutex configMutex_;
@@ -56,7 +55,6 @@ private:
     RECT output_{};
     float dpiScale_ = 1;
     bool built_ = false;
-    bool shown_ = true;          // enabled state the wallpaper window reflects
     bool desktopHidden_ = false; // windows cover the whole monitor: capture is stopped
     bool forceUpload_ = true;    // treat the next frame as changed
     bool restyle_ = false;       // settings changed: re-render even without a new frame
