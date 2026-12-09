@@ -16,7 +16,7 @@ constexpr wchar_t kDefaultFile[] =
     L"; Brightness: glow strength (0-4)\r\n"
     L"brightness=1.0\r\n"
     L"; Spread: how far the glow reaches, px at 100% display scaling (10-1000)\r\n"
-    L"spread=100\r\n"
+    L"spread=75\r\n"
     L"; Edge trim: width of the window border kept out of the light source, px at 100% display scaling (0 = off)\r\n"
     L"edge_trim=24\r\n"
     L"; Saturation: color saturation boost (0-3, 1 = as is)\r\n"

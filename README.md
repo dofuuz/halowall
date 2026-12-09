@@ -25,7 +25,7 @@ Settings are saved in `%APPDATA%\HaloWall\config.ini`, which explains each one.
 | Setting | Default | |
 |---|---|---|
 | Brightness | 1.0 | Glow strength |
-| Spread | 100 | How far the glow spreads, in px at 100% scaling |
+| Spread | 75 | How far the glow spreads, in px at 100% scaling |
 | Edge trim | 24 | Width of the window border kept out of the light source, px (0 = off) |
 | Saturation | 1.0 | Color saturation boost |
 | Compression | 1.0 | Evens out bright and dark windows, 0–6 (0 = off) |

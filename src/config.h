@@ -6,7 +6,7 @@
 struct Config {
     int fps = 60;                       // render rate while something changes
     float intensity = 1.0f;
-    float radius = 100;                 // glow spread, px at 100% display scaling
+    float radius = 75;                  // glow spread, px at 100% display scaling
     float inset = 24;                   // band along window edges left out of the colors, px at 100% (0 = none)
     float saturation = 1.0f;
     float compression = 1.0f;           // tone compression of window colors, log2(k + 1) (0 = linear)
