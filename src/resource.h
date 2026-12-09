@@ -7,7 +7,9 @@
 #define IDC_FPS 1003
 #define IDC_EXCLUDE 1004
 #define IDC_DEFAULTS 1005
-#define IDC_APPLY 1006
+#define IDC_REVERT 1006
+#define IDC_VERSION 1007
+#define IDC_ABOUT 1008
 
 // Each slider has its value text at slider id + 100.
 #define IDC_VALUE_OFFSET 100

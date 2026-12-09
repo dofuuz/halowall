@@ -235,7 +235,7 @@ void App::ShowMenu() {
     } else if (cmd == kCmdAbout) {
         ShowAbout();
     } else if (cmd == kCmdExit) {
-        if (settings_.AskClose()) PostQuitMessage(0);
+        if (settings_.TryClose()) PostQuitMessage(0);
     }
 }
 

@@ -21,9 +21,9 @@ Running
 
 Settings
 --------
-Click the tray icon (or tray menu -> Settings...). Changes show at once;
-OK or Apply saves them, Cancel takes them back.
-Closing the window (or exiting) with unsaved changes asks first.
+Click the tray icon (or tray menu -> Settings...). Changes show at once
+and are saved right away. Revert takes them back to how they were when the
+window opened; Defaults resets them (except the excluded apps).
 
 They are kept in %APPDATA%\HaloWall\config.ini, which is created with defaults
 on the first run and can also be edited directly (tray menu -> Open settings

@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "about.h"
 #include "autostart.h"
 #include "resource.h"
 #include "version.h"
@@ -38,6 +39,10 @@ constexpr Slider kSliders[] = {
 
 constexpr int kFps[] = {15, 20, 30, 60, 75, 90, 120, 144, 165, 240};
 
+// Edits are written once they pause this long (a dragged slider would write on every step).
+constexpr UINT_PTR kSaveTimer = 1;
+constexpr UINT kSaveDelayMs = 300;
+
 std::wstring Number(float v) {
     wchar_t buf[32];
     swprintf_s(buf, L"%g", v);
@@ -50,7 +55,7 @@ void SettingsWindow::Open(HINSTANCE inst, ConfigFile& file, const Config& curren
     if (!hwnd_) {
         file_ = &file;
         preview_ = std::move(preview);
-        initial_ = draft_ = current;
+        opened_ = initial_ = draft_ = current;
         const INITCOMMONCONTROLSEX controls{sizeof controls, ICC_BAR_CLASSES};  // trackbar
         InitCommonControlsEx(&controls);
         hwnd_ = CreateDialogParamW(inst, MAKEINTRESOURCEW(IDD_SETTINGS), nullptr, DialogProc, reinterpret_cast<LPARAM>(this));
@@ -60,29 +65,22 @@ void SettingsWindow::Open(HINSTANCE inst, ConfigFile& file, const Config& curren
     SetForegroundWindow(GetLastActivePopup(hwnd_));  // the message box, if one is open
 }
 
-bool SettingsWindow::AskClose() {
+bool SettingsWindow::TryClose() {
     if (!hwnd_) return true;
-    const bool asking = !IsWindowEnabled(hwnd_);  // a message box is open
-    if (asking || draft_ != initial_) {
+    if (!IsWindowEnabled(hwnd_)) {  // a message box is open
         ShowWindow(hwnd_, SW_SHOWNORMAL);
         SetForegroundWindow(GetLastActivePopup(hwnd_));
-        if (asking) return false;
-        const int answer = MessageBoxW(hwnd_, L"Apply the changes before closing?", L"HaloWall Settings",
-                                       MB_YESNOCANCEL | MB_ICONQUESTION);
-        if (answer == IDYES) {
-            if (!Save()) return false;
-        } else if (answer == IDNO) {
-            preview_(initial_);
-        } else {
-            return false;
-        }
+        return false;
     }
     Close();
     return true;
 }
 
 void SettingsWindow::Close() {
-    if (hwnd_) DestroyWindow(hwnd_);
+    if (!hwnd_) return;
+    KillTimer(hwnd_, kSaveTimer);
+    if (draft_ != initial_) Save();
+    DestroyWindow(hwnd_);
 }
 
 Config SettingsWindow::FileChanged(const Config& loaded) {
@@ -126,8 +124,19 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
     case WM_ACTIVATE:  // may have been changed in Windows Settings meanwhile
         if (LOWORD(w) != WA_INACTIVE) UpdateAutostart();
         return FALSE;
+    case WM_CTLCOLORSTATIC:  // the version line in gray
+        if (GetDlgCtrlID(reinterpret_cast<HWND>(l)) != IDC_VERSION) return FALSE;
+        SetTextColor(reinterpret_cast<HDC>(w), GetSysColor(COLOR_GRAYTEXT));
+        SetBkMode(reinterpret_cast<HDC>(w), TRANSPARENT);
+        return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
+    case WM_TIMER:
+        if (w == kSaveTimer) {
+            KillTimer(hwnd_, kSaveTimer);
+            Save();
+        }
+        return TRUE;
     case WM_CLOSE:  // close button, Alt+F4
-        AskClose();
+        Close();
         return TRUE;
     case WM_NCDESTROY:
         hwnd_ = nullptr;
@@ -166,15 +175,16 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
         Changed();
         break;
     }
-    case IDC_APPLY:
-        Save();
+    case IDC_ABOUT:
+        ShowAbout();
         break;
-    case IDOK:
-        if (Save()) DestroyWindow(hwnd_);
+    case IDC_REVERT:
+        draft_ = opened_;
+        UpdateControls();
+        Changed();
         break;
-    case IDCANCEL:  // also Esc
-        if (draft_ != initial_) preview_(initial_);
-        DestroyWindow(hwnd_);
+    case IDCANCEL:  // Esc (Enter, IDOK, does nothing)
+        Close();
         break;
     default:
         return FALSE;
@@ -194,6 +204,7 @@ void SettingsWindow::InitControls() {
         SendDlgItemMessageW(hwnd_, s.id, TBM_SETRANGEMAX, FALSE, s.ToPos(static_cast<float>(s.max)));
         SendDlgItemMessageW(hwnd_, s.id, TBM_SETPAGESIZE, 0, 10);
     }
+    SetDlgItemTextW(hwnd_, IDC_VERSION, L"HaloWall " AMBI_VERSION_WSTRING);
     SendDlgItemMessageW(hwnd_, IDC_EXCLUDE, EM_LIMITTEXT, 1000, 0);  // ConfigFile::Load reads up to 1023 characters
 }
 
@@ -223,7 +234,7 @@ void SettingsWindow::UpdateControls() {
     GetDlgItemTextW(hwnd_, IDC_EXCLUDE, shown, 1024);
     if (ParseExclude(shown) != draft_.exclude)  // don't disturb typing
         SetDlgItemTextW(hwnd_, IDC_EXCLUDE, FormatExclude(draft_.exclude).c_str());
-    EnableWindow(GetDlgItem(hwnd_, IDC_APPLY), draft_ != initial_);
+    EnableWindow(GetDlgItem(hwnd_, IDC_REVERT), draft_ != opened_);
     updating_ = false;
 }
 
@@ -248,8 +259,9 @@ void SettingsWindow::SliderMoved(HWND slider) {
 }
 
 void SettingsWindow::Changed() {
-    EnableWindow(GetDlgItem(hwnd_, IDC_APPLY), draft_ != initial_);
+    EnableWindow(GetDlgItem(hwnd_, IDC_REVERT), draft_ != opened_);
     preview_(draft_);
+    SetTimer(hwnd_, kSaveTimer, kSaveDelayMs, nullptr);  // restarts the wait
 }
 
 bool SettingsWindow::Save() {
