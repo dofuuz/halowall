@@ -1,4 +1,4 @@
-# Checks the output of "build.cmd Release dist" (run from the repository root; needs build/dependents.txt from dumpbin).
+# Checks the output of "build.cmd Release dist" and "build.cmd Release package" (run from the repository root; needs build/dependents.txt from dumpbin).
 $ErrorActionPreference = 'Stop'
 
 $match = Select-String -Path CMakeLists.txt -Pattern '^project\(halowall VERSION (\d+\.\d+\.\d+)'
@@ -30,5 +30,25 @@ if (Compare-Object $files @(Get-ChildItem "dist/$name" -Name)) { throw "dist/$na
 $hash = { param($path) (Get-FileHash $path -Algorithm SHA256).Hash }
 if ((& $hash build/Release/halowall.exe) -ne (& $hash "dist/$name/halowall.exe")) { throw 'dist has another exe than build' }
 
-"$name ok, depends on: $($dlls -join ', ')"
-if ($env:GITHUB_OUTPUT) { "name=$name" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8 }
+# The Store package: same exe, identity version X.Y.Z.0 (the Store needs revision 0), resources indexed.
+$msix = "halowall-$version-x64.msix"
+$pkg = [IO.Compression.ZipFile]::OpenRead((Resolve-Path "dist/$msix").Path)
+try {
+    $entries = @($pkg.Entries | ForEach-Object FullName)
+    foreach ($entry in 'halowall.exe', 'AppxManifest.xml', 'resources.pri', 'README.txt', 'LICENSE.txt') {
+        if ($entry -notin $entries) { throw "${msix}: no $entry" }
+    }
+    if ('AppxSignature.p7x' -in $entries) { throw "${msix} is signed; the Store signs it" }
+    $reader = New-Object IO.StreamReader($pkg.GetEntry('AppxManifest.xml').Open())
+    try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = $pkg.GetEntry('halowall.exe').Open()
+    try { $packedHash = -join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('X2') }) } finally { $stream.Dispose() }
+} finally { $pkg.Dispose() }
+$identity = $manifest.Package.Identity
+if ($identity.Version -ne "$version.0") { throw "${msix}: version $($identity.Version), expected $version.0" }
+if ($identity.ProcessorArchitecture -ne 'x64') { throw "${msix}: architecture $($identity.ProcessorArchitecture)" }
+if ($packedHash -ne (& $hash build/Release/halowall.exe)) { throw "$msix has another exe than build" }
+
+"$name ok, $msix ok ($($identity.Name) $($identity.Version)), depends on: $($dlls -join ', ')"
+if ($env:GITHUB_OUTPUT) { "name=$name", "msix=$msix" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8 }
