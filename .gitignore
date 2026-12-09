@@ -1,9 +1,8 @@
 build/
 .vs/
-*.afphoto
-plan/example.jpg
 *.log
 dist/
 tools/remote/local/
 .venv/
 __pycache__/
+/CLAUDE.md
