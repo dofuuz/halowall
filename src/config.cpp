@@ -13,25 +13,25 @@ constexpr wchar_t kSection[] = L"glow";
 constexpr wchar_t kDefaultFile[] =
     L"; HaloWall settings. Changes apply as soon as the file is saved.\r\n"
     L"[glow]\r\n"
-    L"; render rate while something changes (10-240)\r\n"
-    L"fps=60\r\n"
-    L"; glow brightness (0-4)\r\n"
-    L"intensity=1.0\r\n"
-    L"; glow spread in px at 100% display scaling\r\n"
-    L"radius=100\r\n"
-    L"; band along window edges (title bar, scroll bars) left out of the glow colors, px at 100% (0 = none)\r\n"
-    L"inset=24\r\n"
-    L"; color saturation boost (1 = as is)\r\n"
+    L"; Brightness: glow strength (0-4)\r\n"
+    L"brightness=1.0\r\n"
+    L"; Spread: how far the glow reaches, px at 100% display scaling (10-1000)\r\n"
+    L"spread=100\r\n"
+    L"; Edge trim: width of the window border kept out of the light source, px at 100% display scaling (0 = off)\r\n"
+    L"edge_trim=24\r\n"
+    L"; Saturation: color saturation boost (0-3, 1 = as is)\r\n"
     L"saturation=1.0\r\n"
-    L"; tone compression of window colors (0-6, 0 = linear): brightness is evened out toward middle gray;\r\n"
-    L"; color * (1 + 0.18 k) / (1 + k * luminance) with k = 2^compression - 1\r\n"
+    L"; Compression: evens out bright and dark windows toward middle gray (0-6, 0 = off);\r\n"
+    L";   color * (1 + 0.18 k) / (1 + k * luminance) with k = 2^compression - 1\r\n"
     L"compression=1.0\r\n"
-    L"; color smoothing time constant in ms (0 = none)\r\n"
+    L"; Smoothing: how smoothly colors follow content changes, time constant in ms (0 = off)\r\n"
     L"smoothing_ms=150\r\n"
-    L"; fade time in ms when a window's glow appears or disappears (open, close, minimize; 0 = none)\r\n"
+    L"; Fade: fade time in ms when a window appears or disappears (open, close, minimize; 0 = off)\r\n"
     L"fade_ms=200\r\n"
-    L"; process names that never glow, comma separated (e.g. obs64.exe, vlc.exe)\r\n"
-    L"exclude=\r\n";
+    L"; Frame rate: renders per second while something changes, at most the display's refresh rate (10-240)\r\n"
+    L"frame_rate=60\r\n"
+    L"; Excluded apps: process names that never glow, comma separated (e.g. obs64.exe, vlc.exe)\r\n"
+    L"excluded_apps=\r\n";
 
 float ReadFloat(const wchar_t* path, const wchar_t* key, float fallback, float lo, float hi) {
     wchar_t buf[64]{};
@@ -131,17 +131,17 @@ Config ConfigFile::Load() const {
     Config c;
     if (path_.empty()) return c;  // never fall back to win.ini
     const wchar_t* p = path_.c_str();
-    c.fps = std::clamp(static_cast<int>(GetPrivateProfileIntW(kSection, L"fps", c.fps, p)), 10, 240);
-    c.intensity = ReadFloat(p, L"intensity", c.intensity, 0, 4);
-    c.radius = ReadFloat(p, L"radius", c.radius, 10, 1000);
-    c.inset = ReadFloat(p, L"inset", c.inset, 0, 200);
+    c.fps = std::clamp(static_cast<int>(GetPrivateProfileIntW(kSection, L"frame_rate", c.fps, p)), 10, 240);
+    c.intensity = ReadFloat(p, L"brightness", c.intensity, 0, 4);
+    c.radius = ReadFloat(p, L"spread", c.radius, 10, 1000);
+    c.inset = ReadFloat(p, L"edge_trim", c.inset, 0, 200);
     c.saturation = ReadFloat(p, L"saturation", c.saturation, 0, 3);
     c.compression = ReadFloat(p, L"compression", c.compression, 0, 6);
     c.smoothingMs = ReadFloat(p, L"smoothing_ms", c.smoothingMs, 0, 5000);
     c.fadeMs = ReadFloat(p, L"fade_ms", c.fadeMs, 0, 5000);
 
     wchar_t buf[1024]{};
-    GetPrivateProfileStringW(kSection, L"exclude", L"", buf, 1024, p);
+    GetPrivateProfileStringW(kSection, L"excluded_apps", L"", buf, 1024, p);
     c.exclude = ParseExclude(buf);
     return c;
 }

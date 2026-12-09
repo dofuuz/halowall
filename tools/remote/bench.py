@@ -1,6 +1,6 @@
 """Deploys HaloWall to a test PC over SSH, runs tools/remote/agent.ps1 on its desktop and collects the results.
 
-Usage: python tools/remote/bench.py check | run [--exe PATH] [--name NAME] [--set "fps=30"] [--scenes drag,color]
+Usage: python tools/remote/bench.py check | run [--exe PATH] [--name NAME] [--set "frame_rate=30"] [--scenes drag,color]
        python tools/remote/bench.py report RESULT_DIR [RESULT_DIR]
 
 Connection: tools/remote/local/ssh_config with a Host named "target" (local/ is not committed;
@@ -164,7 +164,7 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("--exe", default=str(HERE.parents[1] / "build/Release/halowall.exe"))
     r.add_argument("--name", default="run")
-    r.add_argument("--set", default="", help="settings, e.g. fps=30;radius=100")
+    r.add_argument("--set", default="", help="settings, e.g. frame_rate=30;spread=100")
     r.add_argument("--scenes", default="idle,drag,color,center")
     r.add_argument("--variants", default="off,on,log")
     r.add_argument("--seconds", type=float, default=6)

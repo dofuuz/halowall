@@ -2,7 +2,7 @@
 # and measures them without HaloWall, with it, and with it logging GPU times. Touches no other app's windows.
 param(
     [double]$Seconds = 6,
-    [string]$Set = '',            # settings for the run: "fps=30;radius=100" (default settings otherwise)
+    [string]$Set = '',            # settings for the run: "frame_rate=30;spread=100" (default settings otherwise)
     [string]$Scenes = 'idle,drag,color,center',
     [string]$Variants = 'off,on,log'
 )

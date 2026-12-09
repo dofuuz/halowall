@@ -28,9 +28,9 @@ struct Slider {
 };
 
 constexpr Slider kSliders[] = {
-    {IDC_INTENSITY, L"intensity", &Config::intensity, 0, 4, 0.05, L"%.2f"},
-    {IDC_RADIUS, L"radius", &Config::radius, 10, 500, 5, L"%.0f px"},
-    {IDC_INSET, L"inset", &Config::inset, 0, 100, 1, L"%.0f px"},
+    {IDC_INTENSITY, L"brightness", &Config::intensity, 0, 4, 0.05, L"%.2f"},
+    {IDC_RADIUS, L"spread", &Config::radius, 10, 500, 5, L"%.0f px"},
+    {IDC_INSET, L"edge_trim", &Config::inset, 0, 100, 1, L"%.0f px"},
     {IDC_SATURATION, L"saturation", &Config::saturation, 0, 3, 0.05, L"%.2f"},
     {IDC_COMPRESSION, L"compression", &Config::compression, 0, 6, 0.1, L"%.1f"},
     {IDC_SMOOTHING, L"smoothing_ms", &Config::smoothingMs, 0, 1000, 10, L"%.0f ms"},
@@ -267,8 +267,8 @@ void SettingsWindow::Changed() {
 bool SettingsWindow::Save() {
     bool ok = true;
     auto set = [&](const wchar_t* key, const std::wstring& value) { ok = file_->Set(key, value.c_str()) && ok; };
-    if (draft_.fps != initial_.fps) set(L"fps", std::to_wstring(draft_.fps));
-    if (draft_.exclude != initial_.exclude) set(L"exclude", FormatExclude(draft_.exclude));
+    if (draft_.fps != initial_.fps) set(L"frame_rate", std::to_wstring(draft_.fps));
+    if (draft_.exclude != initial_.exclude) set(L"excluded_apps", FormatExclude(draft_.exclude));
     for (const Slider& s : kSliders)
         if (draft_.*s.field != initial_.*s.field) set(s.key, Number(draft_.*s.field));
     if (!ok) {

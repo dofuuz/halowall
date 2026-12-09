@@ -24,18 +24,18 @@ Settings are saved in `%APPDATA%\HaloWall\config.ini`, which explains each one.
 
 | Setting | Default | |
 |---|---|---|
-| `intensity` | 1.0 | Glow strength |
-| `radius` | 100 | How far the glow spreads, in px at 100% scaling |
-| `saturation` | 1.0 | Color saturation boost |
-| `compression` | 1.0 | Evens out bright and dark windows, 0–6 (0 = off) |
-| `inset` | 24 | Band along window edges left out of the colors (title bars, scroll bars), px |
-| `smoothing_ms` | 150 | How smoothly colors follow content changes (0 = off) |
-| `fade_ms` | 200 | Fade when a window appears or disappears (0 = off) |
-| `fps` | 60 | Frame rate while something changes, at most the display's refresh rate |
-| `exclude` | | Process names that never glow, comma-separated (e.g. `obs64.exe`) |
+| Brightness | 1.0 | Glow strength |
+| Spread | 100 | How far the glow spreads, in px at 100% scaling |
+| Edge trim | 24 | Width of the window border kept out of the light source, px (0 = off) |
+| Saturation | 1.0 | Color saturation boost |
+| Compression | 1.0 | Evens out bright and dark windows, 0–6 (0 = off) |
+| Smoothing | 150 | How smoothly colors follow content changes, ms (0 = off) |
+| Fade | 200 | Fade when a window appears or disappears, ms (0 = off) |
+| Frame rate | 60 | Renders per second while something changes, at most the display's refresh rate |
+| Excluded apps | | Process names that never glow, comma-separated (e.g. `obs64.exe`) |
 
 - Windows with protected content (some video players and streaming sites) give no light
-- See-through windows may pick up their own glow; add them to `exclude` in the settings
+- See-through windows may pick up their own glow; add them to *Excluded apps* in the settings
 - HaloWall has no network code; the screen is read only in memory
 
 To remove it: uncheck *Start with Windows* in the settings, exit, then delete `halowall.exe` and `%APPDATA%\HaloWall`.
