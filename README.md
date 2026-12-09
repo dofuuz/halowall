@@ -2,7 +2,7 @@
 
 A desktop wallpaper for Windows that makes the area around each window glow in that window's colors, like the bias lighting behind a TV.
 
-![HaloWall: windows glowing in their own colors on a black desktop](docs/screenshot.png)
+https://github.com/user-attachments/assets/9951d2d7-aafc-459c-acc7-defffdc80963
 
 - The glow follows each window's content as it changes, moves and resizes
 - Multiple monitors and HDR supported
