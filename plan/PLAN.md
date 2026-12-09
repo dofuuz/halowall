@@ -118,9 +118,9 @@ Frame loop of a worker:
 | `enabled` | 1 | On/off |
 | `fps` | 60 | Render rate while something changes, at most the refresh rate (at 30 the glow visibly lags drags) |
 | `intensity` | 1.0 | Glow strength (tray presets 0.6 / 1.0 / 1.5) |
-| `radius` | 140 | Glow spread, px at 100% scaling |
+| `radius` | 100 | Glow spread, px at 100% scaling |
 | `inset` | 24 | Band along window edges left out of the colors (title bar, scroll bars), px at 100% scaling (0 = none); the inner part is stretched over the band |
-| `saturation` | 1.2 | Color saturation boost |
+| `saturation` | 1.0 | Color saturation boost |
 | `compression` | 1.0 | Tone compression of window colors, 0–6: k = 2^value − 1 (0 = linear) |
 | `smoothing_ms` | 150 | Color smoothing time constant (0 = off) |
 | `fade_ms` | 200 | Glow fade when a window appears/disappears (0 = off) |

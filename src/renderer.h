@@ -7,9 +7,9 @@
 #include "window_tracker.h"
 
 struct GlowSettings {
-    float radius = 140;        // falloff distance, px
+    float radius = 100;        // falloff distance, px
     float intensity = 1.0f;
-    float saturation = 1.2f;
+    float saturation = 1.0f;
     float compression = 1.0f;  // tone compression of window colors, log2(k + 1) (0 = linear)
     float inset = 24;          // band along window edges left out of the colors, px
     float emaAlpha = 1.0f;     // per-render blend factor toward newly captured window colors
