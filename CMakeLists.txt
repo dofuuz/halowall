@@ -31,6 +31,7 @@ configure_file(res/app.rc.in ${CMAKE_BINARY_DIR}/app.rc @ONLY)
 
 add_executable(halowall WIN32
   src/main.cpp
+  src/about.cpp
   src/display_worker.cpp
   src/autostart.cpp
   src/config.cpp

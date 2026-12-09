@@ -18,6 +18,7 @@
 #include <memory>
 #include <vector>
 
+#include "about.h"
 #include "autostart.h"
 #include "config.h"
 #include "display_worker.h"
@@ -30,7 +31,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
-enum : UINT { kCmdToggle = 1, kCmdSettings, kCmdOpenConfig, kCmdAutostart, kCmdExit, kCmdPreset0 = 100 };
+enum : UINT { kCmdToggle = 1, kCmdSettings, kCmdOpenConfig, kCmdAutostart, kCmdAbout, kCmdExit, kCmdPreset0 = 100 };
 
 struct Preset {
     const wchar_t* label;
@@ -238,8 +239,7 @@ void App::ShowMenu() {
         AppendMenuW(presets, MF_STRING | (current ? MF_CHECKED : MF_UNCHECKED), kCmdPreset0 + i, kPresets[i].label);
     }
     HMENU menu = CreatePopupMenu();
-    const std::wstring title = std::wstring(L"HaloWall " AMBI_VERSION_WSTRING L" (") + EditionName() + L")";
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title.c_str());
+    AppendMenuW(menu, MF_STRING, kCmdAbout, L"About HaloWall " AMBI_VERSION_WSTRING L"...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (enabled_ ? MF_CHECKED : MF_UNCHECKED), kCmdToggle, L"Ambient light");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"Brightness");
@@ -268,6 +268,8 @@ void App::ShowMenu() {
         ShellExecuteW(nullptr, L"open", configFile_.Path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (cmd == kCmdAutostart) {
         ToggleAutostart(tray_);
+    } else if (cmd == kCmdAbout) {
+        ShowAbout();
     } else if (cmd == kCmdExit) {
         if (settings_.AskClose()) PostQuitMessage(0);
     } else if (cmd >= kCmdPreset0 && cmd < kCmdPreset0 + std::size(kPresets)) {
