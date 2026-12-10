@@ -29,6 +29,7 @@ private:
     void InitControls();
     void UpdateControls();  // draft_ -> controls
     void UpdateAutostart(); // checkbox <- the current state (may change outside the app)
+    void UpdateNvidiaOverlay();  // checkbox <- the driver profile; disabled without an NVIDIA driver
     void SliderMoved(HWND slider);
     void Changed();         // draft_ was edited: apply it, save soon
     bool Save();            // writes pending edits

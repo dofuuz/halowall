@@ -2,6 +2,7 @@
 //
 // Debug flags: --log <file>  write periodic stats (frames, GPU time, memory)
 //              --seconds <n> exit automatically after n seconds
+// --nvidia-overlay hide|default: write the NVIDIA driver profile and exit (run elevated by the settings window)
 #include <windows.h>
 #include <appmodel.h>
 #include <shellapi.h>
@@ -22,6 +23,7 @@
 #include "config.h"
 #include "display_worker.h"
 #include "log.h"
+#include "nvidia_overlay.h"
 #include "settings_window.h"
 #include "version.h"
 
@@ -321,6 +323,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         else if (i + 1 == argc) break;
         else if (!wcscmp(argv[i], L"--log")) logPath = argv[++i];
         else if (!wcscmp(argv[i], L"--seconds")) maxSeconds = _wtof(argv[++i]);
+        else if (!wcscmp(argv[i], kNvidiaOverlayArg)) {  // started elevated by the settings window, see nvidia_overlay.h
+            const bool hide = !wcscmp(argv[i + 1], L"hide");
+            LocalFree(argv);
+            return SetNvidiaOverlayHidden(hide) ? 0 : 1;
+        }
     }
 
     // One copy at a time, Store and portable versions together. Started by hand, say which one already runs;

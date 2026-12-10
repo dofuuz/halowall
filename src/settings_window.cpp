@@ -11,6 +11,7 @@
 
 #include "about.h"
 #include "autostart.h"
+#include "nvidia_overlay.h"
 #include "resource.h"
 #include "version.h"
 
@@ -117,6 +118,7 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
         InitControls();
         UpdateControls();
         UpdateAutostart();
+        UpdateNvidiaOverlay();
         return TRUE;
     case WM_HSCROLL:
         if (l) SliderMoved(reinterpret_cast<HWND>(l));
@@ -153,6 +155,10 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
     case IDC_AUTOSTART:  // applies at once, not with OK / Apply
         ToggleAutostart(hwnd_);
         UpdateAutostart();
+        break;
+    case IDC_NVIDIA_OVERLAY:  // UAC prompt; the driver profile is shared by all users
+        SetNvidiaOverlayHiddenElevated(hwnd_, IsDlgButtonChecked(hwnd_, id) != BST_CHECKED);
+        UpdateNvidiaOverlay();
         break;
     case IDC_FPS:
         if (code != CBN_SELCHANGE) break;
@@ -242,6 +248,14 @@ void SettingsWindow::UpdateAutostart() {
     const AutostartState state = GetAutostart();
     CheckDlgButton(hwnd_, IDC_AUTOSTART, state.on ? BST_CHECKED : BST_UNCHECKED);
     EnableWindow(GetDlgItem(hwnd_, IDC_AUTOSTART), !state.locked);
+}
+
+void SettingsWindow::UpdateNvidiaOverlay() {
+    const std::optional<bool> hidden = NvidiaOverlayHidden();
+    EnableWindow(GetDlgItem(hwnd_, IDC_NVIDIA_OVERLAY), hidden.has_value());
+    SetDlgItemTextW(hwnd_, IDC_NVIDIA_OVERLAY, hidden ? L"Hide from &NVIDIA overlay"
+                                                      : L"Hide from &NVIDIA overlay (NVIDIA driver not found)");
+    CheckDlgButton(hwnd_, IDC_NVIDIA_OVERLAY, hidden.value_or(false) ? BST_CHECKED : BST_UNCHECKED);
 }
 
 void SettingsWindow::SliderMoved(HWND slider) {

@@ -35,6 +35,7 @@ add_executable(halowall WIN32
   src/display_worker.cpp
   src/autostart.cpp
   src/config.cpp
+  src/nvidia_overlay.cpp
   src/settings_window.cpp
   src/wallpaper_host.cpp
   src/window_tracker.cpp
