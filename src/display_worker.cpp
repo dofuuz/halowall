@@ -11,6 +11,10 @@
 
 #include "log.h"
 
+BenchMode g_benchMode = BenchMode::Normal;
+int g_benchFps = 0;
+int g_benchCaptureFps = 0;
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -160,6 +164,7 @@ void DisplayWorker::Run() {
     bool probeWanted = false;  // window content may have changed; ask the GPU
     bool resampleAfterMove = false;  // a window moved: upload the first frame after it has settled
     auto lastMove = start;
+    auto lastCapture = start - std::chrono::seconds(1);
     auto lastPeek = start;     // LivePreview window or Snap Layouts last seen
     constexpr auto kPeekHold = std::chrono::milliseconds(500);  // measured gaps between thumbnails: 0.3-0.4 s
     unsigned content = 0, uploads = 0, probes = 0, probeHits = 0, renders = 0;
@@ -168,8 +173,9 @@ void DisplayWorker::Run() {
     // Not above the refresh rate: the extra presents only fill the present queue, and every frame then shows one
     // refresh later (measured on a 30 Hz monitor: fps 60 lagged twice as far behind a dragged window as fps 30).
     auto renderRate = [&] {
+        const double fps = g_benchFps > 0 ? g_benchFps : config_.fps;
         const double hz = capture_.Display().refreshHz;
-        return hz > 0 ? std::min<double>(config_.fps, hz) : config_.fps;
+        return hz > 0 ? std::min(fps, hz) : fps;
     };
 
     // Render now, then keep rendering for a while so the color smoothing converges. After moves also past the
@@ -295,8 +301,17 @@ void DisplayWorker::Run() {
             WaitPrecise(Ms(nextRender - now).count());
             continue;  // early on messages and wake events; the step runs at the top of the next turn
         }
+        // --capture-fps: frames taken at most that often (the desktop's changes pile up in the next one)
+        const Ms sinceCapture = now - lastCapture;
+        const Ms captureInterval(g_benchCaptureFps > 0 ? 1000.0 / g_benchCaptureFps : 0.0);
+        if (!rendering && sinceCapture < captureInterval) {
+            WaitPrecise((captureInterval - sinceCapture).count());
+            continue;
+        }
         const UINT timeout = rendering ? 0 : renderer_.ProbePending() ? 1 : 100;
-        const bool captured = capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content;
+        const bool captured = sinceCapture >= captureInterval &&
+                              capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content;
+        if (captured) lastCapture = Clock::now();
         bool moved = false;
         if (captured || rendering) {
             moved = tracker_.Update(output_);
@@ -314,7 +329,9 @@ void DisplayWorker::Run() {
         }
         if (captured) {
             ++content;
-            if (moved || forceUpload_) {
+            if (g_benchMode == BenchMode::CaptureOnly) {
+                // nothing but the capture
+            } else if (moved || forceUpload_) {
                 renderer_.UploadFrame(capture_.Frame(), tracker_.Get(), glow_);
                 haveFrame = true;
                 forceUpload_ = false;
@@ -370,7 +387,12 @@ void DisplayWorker::Run() {
                 fading |= s.presence != target;
             }
             renderer_.Render(tracker_.Get(), glow_);
-            const HRESULT hr = renderer_.Present();
+            HRESULT hr = S_OK;
+            if (g_benchMode == BenchMode::NoPresent) {
+                renderer_.Flush();
+            } else {
+                hr = renderer_.Present();
+            }
             if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) rebuild_ = true;
             tracker_.MarkRendered();
             tracker_.ReleaseFaded();

@@ -17,6 +17,10 @@ Requirements: Visual Studio 2022 (MSVC, the Windows SDK, and the bundled CMake a
 .\build\Release\halowall.exe --log stats.log --seconds 20   # stats log (frame counts, GPU time, memory), auto-exit
 ```
 
+Measurement flags (not for normal use): `--fps N` overrides `frame_rate`; `--bench capture` only captures, `--bench nopresent` renders without presenting; `--capture-fps N` takes desktop frames at most N times a second; `--quarter 1` makes the swap chain 1/4 res instead of 1/2.
+
+`tools/game_bench.py` measures what HaloWall costs a game: it records PresentMon and per-process GPU use while you run the game's benchmark, and switches HaloWall between such states with hotkeys from inside the game (see its docstring).
+
 `build.cmd` calls `vcvars64.bat` from the default VS 2022 Community folder; with another edition, run it from an *x64 Native Tools Command Prompt*.
 
 To run the Store package layout locally (needs developer mode):
@@ -30,4 +34,4 @@ Add-AppxPackage -Register .\build\Release\package\AppxManifest.xml
 - `src/`: C++20, Win32, Direct3D 11
 - `shaders/`: HLSL
 - `res/`: icon, manifests, the zip's README
-- `tools/`: icon generator, test probes
+- `tools/`: icon generator, test probes, game benchmark recorder

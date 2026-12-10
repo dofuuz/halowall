@@ -18,6 +18,8 @@ struct GlowSettings {
     bool freezeColors = false;  // keep every window's colors (Window Peek, Snap Layouts: they show our glow)
 };
 
+extern bool g_benchQuarterOutput;  // debug flag --quarter: swap chain at 1/4 res instead of 1/2 (measurements)
+
 struct GpuTimeStats {
     double avgMs = 0, maxMs = 0;
     unsigned count = 0;
@@ -36,6 +38,7 @@ public:
                      const std::vector<RECT>* dirty = nullptr);
     void Render(const WindowTracker::Slots& slots, const GlowSettings& settings);
     HRESULT Present();
+    void Flush() { ctx_->Flush(); }  // --bench nopresent: submit the render without presenting it
 
     // Change detection on the GPU: counts content texels of the latest uploaded frame that differ from the
     // ones behind the last rendered glow. The answer arrives later through PollProbe().

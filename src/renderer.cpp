@@ -46,6 +46,11 @@ struct alignas(16) BlurParams {
 
 // The glow is smooth, so the swap chain is smaller than the monitor and DWM (or an overlay plane) scales it up.
 constexpr UINT kOutputDiv = 2;
+}  // namespace
+
+bool g_benchQuarterOutput = false;
+
+namespace {
 
 // Picks per-level weights so a window edge (a half plane of light) fades as 1 / (1 + (d / radius)^2).
 // Blur level i is close to a Gaussian with sigma = levelSigma[i] texels of that level: level 0 is the emission (a box
@@ -165,8 +170,9 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
     if (ComPtr<IDXGIDevice1> device1; SUCCEEDED(dev_.As(&device1))) device1->SetMaximumFrameLatency(1);
 
     DXGI_SWAP_CHAIN_DESC1 sd{};
-    outWidth_ = (width_ + kOutputDiv - 1) / kOutputDiv;
-    outHeight_ = (height_ + kOutputDiv - 1) / kOutputDiv;
+    const UINT outDiv = g_benchQuarterOutput ? 4 : kOutputDiv;
+    outWidth_ = (width_ + outDiv - 1) / outDiv;
+    outHeight_ = (height_ + outDiv - 1) / outDiv;
     sd.Width = outWidth_;
     sd.Height = outHeight_;
     sd.Scaling = DXGI_SCALING_STRETCH;

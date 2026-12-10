@@ -10,6 +10,13 @@
 #include "wallpaper_host.h"
 #include "window_tracker.h"
 
+// Debug flag --bench (cost split measurements): capture = Desktop Duplication only (frames acquired and released, no
+// upload, render or present); nopresent = everything but the present (the GPU work is flushed instead).
+enum class BenchMode { Normal, CaptureOnly, NoPresent };
+extern BenchMode g_benchMode;
+extern int g_benchFps;  // debug flag --fps: overrides frame_rate when > 0
+extern int g_benchCaptureFps;  // debug flag --capture-fps: desktop frames taken at most this often when > 0
+
 // One monitor: its own thread, D3D11 device (on the adapter driving the monitor), Desktop Duplication,
 // wallpaper window and renderer. Monitors run independently: an idle one sleeps in AcquireNextFrame,
 // a busy one never delays another. Windows glow only on the monitors they are on.
