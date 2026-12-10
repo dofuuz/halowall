@@ -157,6 +157,17 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
         UpdateAutostart();
         break;
     case IDC_NVIDIA_OVERLAY:  // UAC prompt; the driver profile is shared by all users
+        if (IsPackaged()) {   // no elevation from the Store version (Store policy): only says how
+            MessageBoxW(hwnd_,
+                        L"The Store version can't change NVIDIA driver settings: that needs administrator rights.\n\n"
+                        L"Download the portable version from github.com/dofuuz/halowall/releases and run it once "
+                        L"from a terminal opened as administrator:\n"
+                        L"    halowall.exe --nvidia-overlay hide\n"
+                        L"(\"default\" in place of \"hide\" undoes it). It applies to every copy of HaloWall, this "
+                        L"Store version included.",
+                        L"HaloWall", MB_ICONINFORMATION);
+            break;
+        }
         SetNvidiaOverlayHiddenElevated(hwnd_, IsDlgButtonChecked(hwnd_, id) != BST_CHECKED);
         UpdateNvidiaOverlay();
         break;
@@ -256,8 +267,9 @@ void SettingsWindow::UpdateAutostart() {
 void SettingsWindow::UpdateNvidiaOverlay() {
     const std::optional<bool> hidden = NvidiaOverlayHidden();
     EnableWindow(GetDlgItem(hwnd_, IDC_NVIDIA_OVERLAY), hidden.has_value());
-    SetDlgItemTextW(hwnd_, IDC_NVIDIA_OVERLAY, hidden ? L"Hide from &NVIDIA overlay"
-                                                      : L"Hide from &NVIDIA overlay (NVIDIA driver not found)");
+    SetDlgItemTextW(hwnd_, IDC_NVIDIA_OVERLAY, !hidden      ? L"Hide from &NVIDIA overlay (NVIDIA driver not found)"
+                                               : IsPackaged() ? L"Hide from &NVIDIA overlay (set with the portable version)"
+                                                              : L"Hide from &NVIDIA overlay");
     CheckDlgButton(hwnd_, IDC_NVIDIA_OVERLAY, hidden.value_or(false) ? BST_CHECKED : BST_UNCHECKED);
 }
 

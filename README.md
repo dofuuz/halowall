@@ -38,6 +38,7 @@ Settings are saved in `%APPDATA%\HaloWall\config.ini`, which explains each one.
 
 - Windows with protected content (some video players and streaming sites) give no light
 - See-through windows may pick up their own glow; add them to *Excluded apps* in the settings
+- NVIDIA App takes HaloWall for a game (Alt+Z notice, capture and filters aim at it): check *Hide from NVIDIA overlay* in the settings (asks for admin rights). The Store version can't change it itself: run the portable `halowall.exe --nvidia-overlay hide` once as administrator (`default` undoes it); it applies to both versions
 - HaloWall has no network code; the screen is read only in memory
 
 To remove it: uncheck *Start with Windows* in the settings, exit, then delete `halowall.exe` and `%APPDATA%\HaloWall`.
