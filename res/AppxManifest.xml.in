@@ -29,7 +29,7 @@
         Square150x150Logo="Square150x150Logo.png" Square44x44Logo="Square44x44Logo.png" BackgroundColor="transparent"/>
       <Extensions>
         <desktop:Extension Category="windows.startupTask" Executable="halowall.exe" EntryPoint="Windows.FullTrustApplication">
-          <desktop:StartupTask TaskId="HaloWallStartup" Enabled="false" DisplayName="HaloWall"/>
+          <desktop:StartupTask TaskId="HaloWallStartup" Enabled="false" DisplayName="HaloWall (Store version)"/>
         </desktop:Extension>
       </Extensions>
     </Application>

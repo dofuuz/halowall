@@ -248,6 +248,9 @@ void SettingsWindow::UpdateAutostart() {
     const AutostartState state = GetAutostart();
     CheckDlgButton(hwnd_, IDC_AUTOSTART, state.on ? BST_CHECKED : BST_UNCHECKED);
     EnableWindow(GetDlgItem(hwnd_, IDC_AUTOSTART), !state.locked);
+    SetDlgItemTextW(hwnd_, IDC_AUTOSTART, !state.other ? L"Start with &Windows"
+                                          : state.on   ? L"Start with &Windows (also set for another HaloWall copy)"
+                                                       : L"Start with &Windows (set for another HaloWall copy)");
 }
 
 void SettingsWindow::UpdateNvidiaOverlay() {
