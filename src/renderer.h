@@ -72,7 +72,7 @@ private:
 
     ID3D11ShaderResourceView* FrameView(ID3D11Texture2D* frame);
     void SetParams(const WindowTracker::Slots& slots, const GlowSettings& settings);
-    void SetBlur(int dx, int dy, UINT level);
+    void SetBlur(int dx, int dy, UINT level, UINT finest);
     void BindCommon();
     void Pass(ID3D11RenderTargetView* rtv, UINT w, UINT h, ID3D11PixelShader* ps, ID3D11ShaderResourceView* srv,
               ID3D11BlendState* blend);
@@ -110,6 +110,7 @@ private:
     ComPtr<ID3D11Texture2D> blurTex_;        // fully blurred levels
     ComPtr<ID3D11RenderTargetView> blurRtvs_[AMBI_BLUR_LEVELS];
     ComPtr<ID3D11ShaderResourceView> blurSrv_;
+    ComPtr<ID3D11ShaderResourceView> blurFromSrvs_[AMBI_BLUR_LEVELS];  // levels i.. each, read while i - 1 is drawn
     ComPtr<ID3D11Texture2D> glowTex_;
     ComPtr<ID3D11RenderTargetView> glowRtv_;
     ComPtr<ID3D11ShaderResourceView> glowSrv_;

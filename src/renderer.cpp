@@ -37,11 +37,11 @@ struct alignas(16) GpuParams {
 };
 static_assert(sizeof(GpuParams) % 16 == 0);
 
-// Must match cbuffer Blur in shaders/blur_ps.hlsl.
+// Must match cbuffer Blur in shaders/common.hlsli.
 struct alignas(16) BlurParams {
     int32_t dir[2];
     uint32_t level;
-    uint32_t pad;
+    uint32_t finest;
 };
 
 // The glow is smooth, so the swap chain is smaller than the monitor and DWM (or an overlay plane) scales it up.
@@ -209,6 +209,8 @@ bool Renderer::Init(ID3D11Device* device, ID3D11DeviceContext* context, HWND tar
         view.Texture2D.MostDetailedMip = i;
         view.Texture2D.MipLevels = 1;
         if (FAILED(dev_->CreateShaderResourceView(emitTex_.Get(), &view, &emitLevelSrvs_[i]))) return false;
+        view.Texture2D.MipLevels = UINT(-1);  // all from i on
+        if (i > 0 && FAILED(dev_->CreateShaderResourceView(blurTex_.Get(), &view, &blurFromSrvs_[i]))) return false;
     }
     {  // the baseline is only a copy target
         ComPtr<ID3D11RenderTargetView> unused;
@@ -403,8 +405,8 @@ void Renderer::SetParams(const WindowTracker::Slots& slots, const GlowSettings& 
     BindCommon();
 }
 
-void Renderer::SetBlur(int dx, int dy, UINT level) {
-    const BlurParams b{{dx, dy}, level, 0};
+void Renderer::SetBlur(int dx, int dy, UINT level, UINT finest) {
+    const BlurParams b{{dx, dy}, level, finest};
     D3D11_MAPPED_SUBRESOURCE mapped;
     if (FAILED(ctx_->Map(blurParams_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
     memcpy(mapped.pData, &b, sizeof b);
@@ -439,26 +441,33 @@ void Renderer::Render(const WindowTracker::Slots& slots, const GlowSettings& s) 
     }
     ctx_->CopyResource(contentBaseTex_.Get(), contentTex_.Get());  // what this glow was made from, for Probe()
 
-    // Bloom: emit, filter it down level by level (down_ps, sizes halve exactly), blur the levels glow_ps reads, sum them.
+    // Bloom: emit, filter it down level by level (down_ps, sizes halve exactly), blur the weighted levels coarse to
+    // fine, summing them into the finest one (blur_ps), and upsample that once (glow_ps).
     Pass(emitRtvs_[0].Get(), emitWidth_, emitHeight_, emitPs_.Get(), contentSmoothSrv_[contentCur_].Get(), nullptr);
     UINT levels = AMBI_BLUR_LEVELS;
     while (levels > 1 && levelWeights_[levels - 1] <= 0) --levels;
+    UINT finest = 0;
+    while (finest + 1 < levels && levelWeights_[finest] <= 0) ++finest;
     for (UINT level = 1; level < levels; ++level)
         Pass(emitRtvs_[level].Get(), emitWidth_ >> level, emitHeight_ >> level, downPs_.Get(),
              emitLevelSrvs_[level - 1].Get(), nullptr);
-    for (UINT level = 0; level < levels; ++level) {
-        if (levelWeights_[level] <= 0) continue;  // glow_ps doesn't read it
+    for (UINT level = levels; level-- > 0;) {
+        if (levelWeights_[level] <= 0) continue;  // not read
         const UINT w = emitWidth_ >> level, h = emitHeight_ >> level;
-        SetBlur(1, 0, level);
+        SetBlur(1, 0, level, finest);
         Pass(tempRtvs_[level].Get(), w, h, blurPs_.Get(), emitSrv_.Get(), nullptr);
-        SetBlur(0, 1, level);
+        SetBlur(0, 1, level, finest);
+        if (level == finest && level + 1 < levels) {  // the coarser levels, done by now, are added to it
+            ID3D11ShaderResourceView* coarser = blurFromSrvs_[level + 1].Get();
+            ctx_->PSSetShaderResources(1, 1, &coarser);
+        }
         Pass(blurRtvs_[level].Get(), w, h, blurPs_.Get(), tempSrv_.Get(), nullptr);
     }
     Pass(glowRtv_.Get(), smallWidth_, smallHeight_, glowPs_.Get(), blurSrv_.Get(), nullptr);
     Pass(backBufferRtv_.Get(), outWidth_, outHeight_, compositePs_.Get(), glowSrv_.Get(), nullptr);
 
-    ID3D11ShaderResourceView* none = nullptr;  // these targets get bound as RTVs next frame
-    ctx_->PSSetShaderResources(0, 1, &none);
+    ID3D11ShaderResourceView* none[2] = {};  // these targets get bound as RTVs next frame
+    ctx_->PSSetShaderResources(0, 2, none);
     TimerEnd(render_);
 }
 

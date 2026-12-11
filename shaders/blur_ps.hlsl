@@ -1,13 +1,10 @@
 #include "common.hlsli"
 
-// One direction of a separable Gaussian blur (sigma = 2 texels) on one mip level.
-Texture2D<float4> source : register(t0);
-
-cbuffer Blur : register(b1) {
-    int2 blurDir;    // (1, 0) or (0, 1)
-    uint blurLevel;  // mip level read from `source`
-    uint pad1;
-};
+// One direction of a separable Gaussian blur (sigma = 2 texels) on one mip level. The vertical pass scales the level
+// by its weight; at the finest weighted level it also adds the coarser ones (already scaled), B-spline upsampled, so
+// glow_ps upsamples one level only.
+Texture2D<float4> source : register(t0);   // blurDir, blurLevel, finestLevel: cbuffer Blur
+Texture2D<float4> coarser : register(t1);  // blurred levels from finestLevel + 1 on (vertical pass at finestLevel)
 
 float4 main(VsOut i) : SV_Target {
     uint w, h, levels;
@@ -21,5 +18,13 @@ float4 main(VsOut i) : SV_Target {
         c += weight * source.Load(int3(clamp(p + k * blurDir, 0, last), blurLevel)).rgb;
         total += weight;
     }
-    return float4(c / total, 1);
+    c /= total;
+    if (blurDir.y == 0) return float4(c, 1);
+    c *= levelWeights[blurLevel >> 2][blurLevel & 3];
+    if (blurLevel == finestLevel) {  // sizes halve exactly, so uv is the same for every level
+        [loop] for (uint k = blurLevel + 1; k < AMBI_BLUR_LEVELS; ++k) {
+            if (levelWeights[k >> 2][k & 3] > 0) c += SampleBSpline(coarser, i.uv, k - blurLevel - 1);
+        }
+    }
+    return float4(c, 1);
 }

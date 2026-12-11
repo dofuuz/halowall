@@ -19,7 +19,36 @@ cbuffer Params : register(b0) {
     float4 contentRects[AMBI_MAX_WINDOWS];  // rects as of the last upload (what the content texture shows)
 };
 
+// Must match BlurParams in renderer.cpp.
+cbuffer Blur : register(b1) {
+    int2  blurDir;    // blur_ps: (1, 0) or (0, 1)
+    uint  blurLevel;    // blur_ps: mip level it reads
+    uint  finestLevel;  // the finest weighted level: blur_ps adds the coarser ones to it, glow_ps reads it
+};
+
 SamplerState linearClamp : register(s0);
+
+// Cubic B-spline filtering from 4 bilinear taps, so magnified coarse levels show no bilinear kinks.
+float3 SampleBSpline(Texture2D<float4> tex, float2 uv, uint level) {
+    uint w, h, levels;
+    tex.GetDimensions(level, w, h, levels);
+    float2 size = float2(w, h);
+    float2 st = uv * size - 0.5;
+    float2 i = floor(st);
+    float2 f = st - i;
+    float2 f2 = f * f, f3 = f2 * f;
+    float2 w0 = (1 - 3 * f + 3 * f2 - f3) / 6;
+    float2 w1 = (4 - 6 * f2 + 3 * f3) / 6;
+    float2 w2 = (1 + 3 * f + 3 * f2 - 3 * f3) / 6;
+    float2 w3 = f3 / 6;
+    float2 g0 = w0 + w1, g1 = w2 + w3;
+    float2 uv0 = (i - 0.5 + w1 / g0) / size;  // between texels i-1 and i
+    float2 uv1 = (i + 1.5 + w3 / g1) / size;  // between texels i+1 and i+2
+    return g0.y * (g0.x * tex.SampleLevel(linearClamp, uv0, level).rgb +
+                   g1.x * tex.SampleLevel(linearClamp, float2(uv1.x, uv0.y), level).rgb) +
+           g1.y * (g0.x * tex.SampleLevel(linearClamp, float2(uv0.x, uv1.y), level).rgb +
+                   g1.x * tex.SampleLevel(linearClamp, uv1, level).rgb);
+}
 
 float3 LinearToSrgb(float3 c) {
     c = saturate(c);
