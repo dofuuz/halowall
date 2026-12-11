@@ -6,3 +6,4 @@ tools/remote/local/
 .venv/
 __pycache__/
 /CLAUDE.md
+/plan/
