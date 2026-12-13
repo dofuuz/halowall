@@ -6,7 +6,7 @@ A live wallpaper that casts a glow around windows in their own colors.
 
 ![HaloWall Screenshots](docs/screenshots.webp)
 
-https://github.com/user-attachments/assets/9951d2d7-aafc-459c-acc7-defffdc80963
+https://github.com/user-attachments/assets/53917912-4264-4b9e-b28e-ac652fac96ec
 
 - The glow follows each window's content as it changes, moves and resizes
 - Multiple monitors and HDR supported
