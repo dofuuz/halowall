@@ -9,7 +9,7 @@ Hotkeys while recording (work while the game has focus):
   Scroll Lock  mark the start / end of a benchmark run
   Ctrl+C in the terminal (or --minutes) ends the session.
 Results: build/game_bench/<time>-<NAME>/ (present.csv, gpu.csv, halowall-N.log per start, session.log, events.json).
-PresentMon: tools/remote/local/PresentMon.exe (needs admin or the Performance Log Users group).
+PresentMon: tools/local/PresentMon.exe, not committed (needs admin or the Performance Log Users group).
 """
 import argparse
 import base64
@@ -28,7 +28,7 @@ import time
 import winsound
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PRESENTMON = ROOT / "tools/remote/local/PresentMon.exe"
+PRESENTMON = ROOT / "tools/local/PresentMon.exe"
 OUT = ROOT / "build/game_bench"
 VK_PAUSE, VK_SCROLL = 0x13, 0x91
 # HaloWall states Pause steps through (--states); see --bench in src/display_worker.h

@@ -2,7 +2,7 @@ build/
 .vs/
 *.log
 dist/
-tools/remote/local/
+tools/local/
 .venv/
 __pycache__/
 /CLAUDE.md
