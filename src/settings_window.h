@@ -21,7 +21,6 @@ public:
     // The file was edited: keys that changed in it replace the edits, other unsaved edits stay. Returns the config
     // to apply.
     Config FileChanged(const Config& loaded);
-    void Sync(const Config& applied);  // a tray command changed the config in effect
 
 private:
     static INT_PTR CALLBACK DialogProc(HWND h, UINT m, WPARAM w, LPARAM l);

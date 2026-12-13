@@ -15,7 +15,6 @@
 enum class BenchMode { Normal, CaptureOnly, NoPresent };
 extern BenchMode g_benchMode;
 extern int g_benchFps;  // debug flag --fps: overrides frame_rate when > 0
-extern int g_benchCaptureFps;  // debug flag --capture-fps: desktop frames taken at most this often when > 0
 
 // One monitor: its own thread, D3D11 device (on the adapter driving the monitor), Desktop Duplication,
 // wallpaper window and renderer. Monitors run independently: an idle one sleeps in AcquireNextFrame,

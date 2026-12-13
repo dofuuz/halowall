@@ -4,8 +4,6 @@
 //              --seconds <n> exit automatically after n seconds
 //              --bench capture|nopresent  cost split measurements (see display_worker.h)
 //              --fps <n>     override frame_rate (measurements)
-//              --capture-fps <n>  take desktop frames at most n times a second (measurements)
-//              --quarter 1   swap chain at 1/4 res instead of 1/2 (measurements)
 // --nvidia-overlay hide|default: write the NVIDIA driver profile and exit (run elevated by the settings window)
 #include <windows.h>
 #include <appmodel.h>
@@ -13,7 +11,6 @@
 #include <shellscalingapi.h>
 #include <wtsapi32.h>
 
-#include <algorithm>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -328,8 +325,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         else if (!wcscmp(argv[i], L"--log")) logPath = argv[++i];
         else if (!wcscmp(argv[i], L"--seconds")) maxSeconds = _wtof(argv[++i]);
         else if (!wcscmp(argv[i], L"--fps")) g_benchFps = _wtoi(argv[++i]);
-        else if (!wcscmp(argv[i], L"--capture-fps")) g_benchCaptureFps = _wtoi(argv[++i]);
-        else if (!wcscmp(argv[i], L"--quarter")) g_benchQuarterOutput = !wcscmp(argv[++i], L"1");
         else if (!wcscmp(argv[i], L"--bench")) {
             ++i;
             g_benchMode = !wcscmp(argv[i], L"capture")     ? BenchMode::CaptureOnly
@@ -359,8 +354,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
     if (logPath) g_log = _wfsopen(logPath, L"w", _SH_DENYWR);  // readable while running
     if (g_benchFps > 0) Log("frame_rate overridden: %d", g_benchFps);
-    if (g_benchCaptureFps > 0) Log("capture limited to %d frames/s", g_benchCaptureFps);
-    if (g_benchQuarterOutput) Log("swap chain at 1/4 res");
     if (g_benchMode != BenchMode::Normal)
         Log("bench mode: %s", g_benchMode == BenchMode::CaptureOnly ? "capture only" : "no present");
     LocalFree(argv);

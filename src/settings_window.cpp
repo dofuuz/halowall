@@ -96,12 +96,6 @@ Config SettingsWindow::FileChanged(const Config& loaded) {
     return draft_;
 }
 
-void SettingsWindow::Sync(const Config& applied) {
-    if (!hwnd_) return;
-    draft_ = applied;
-    UpdateControls();
-}
-
 INT_PTR CALLBACK SettingsWindow::DialogProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_INITDIALOG) {
         SetWindowLongPtrW(h, DWLP_USER, l);

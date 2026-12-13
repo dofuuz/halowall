@@ -17,7 +17,7 @@ Requirements: Visual Studio 2022 (MSVC, the Windows SDK, and the bundled CMake a
 .\build\Release\halowall.exe --log stats.log --seconds 20   # stats log (frame counts, GPU time, memory), auto-exit
 ```
 
-Measurement flags (not for normal use): `--fps N` overrides `frame_rate`; `--bench capture` only captures, `--bench nopresent` renders without presenting; `--capture-fps N` takes desktop frames at most N times a second; `--quarter 1` makes the swap chain 1/4 res instead of 1/2.
+Measurement flags (not for normal use): `--fps N` overrides `frame_rate`; `--bench capture` only captures, `--bench nopresent` renders without presenting.
 
 `tools/game_bench.py` measures what HaloWall costs a game: it records PresentMon and per-process GPU use while you run the game's benchmark, and switches HaloWall between such states with hotkeys from inside the game (see its docstring).
 

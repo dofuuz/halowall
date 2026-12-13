@@ -18,8 +18,6 @@ struct GlowSettings {
     bool freezeColors = false;  // keep every window's colors (Window Peek, Snap Layouts: they show our glow)
 };
 
-extern bool g_benchQuarterOutput;  // debug flag --quarter: swap chain at 1/4 res instead of 1/2 (measurements)
-
 struct GpuTimeStats {
     double avgMs = 0, maxMs = 0;
     unsigned count = 0;

@@ -13,7 +13,6 @@
 
 BenchMode g_benchMode = BenchMode::Normal;
 int g_benchFps = 0;
-int g_benchCaptureFps = 0;
 
 namespace {
 
@@ -164,7 +163,6 @@ void DisplayWorker::Run() {
     bool probeWanted = false;  // window content may have changed; ask the GPU
     bool resampleAfterMove = false;  // a window moved: upload the first frame after it has settled
     auto lastMove = start;
-    auto lastCapture = start - std::chrono::seconds(1);
     auto lastPeek = start;     // LivePreview window or Snap Layouts last seen
     constexpr auto kPeekHold = std::chrono::milliseconds(500);  // measured gaps between thumbnails: 0.3-0.4 s
     unsigned content = 0, uploads = 0, probes = 0, probeHits = 0, renders = 0;
@@ -301,17 +299,8 @@ void DisplayWorker::Run() {
             WaitPrecise(Ms(nextRender - now).count());
             continue;  // early on messages and wake events; the step runs at the top of the next turn
         }
-        // --capture-fps: frames taken at most that often (the desktop's changes pile up in the next one)
-        const Ms sinceCapture = now - lastCapture;
-        const Ms captureInterval(g_benchCaptureFps > 0 ? 1000.0 / g_benchCaptureFps : 0.0);
-        if (!rendering && sinceCapture < captureInterval) {
-            WaitPrecise((captureInterval - sinceCapture).count());
-            continue;
-        }
         const UINT timeout = rendering ? 0 : renderer_.ProbePending() ? 1 : 100;
-        const bool captured = sinceCapture >= captureInterval &&
-                              capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content;
-        if (captured) lastCapture = Clock::now();
+        const bool captured = capture_.Acquire(timeout, dirty) == DesktopCapture::Result::Content;
         bool moved = false;
         if (captured || rendering) {
             moved = tracker_.Update(output_);

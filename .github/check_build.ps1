@@ -12,7 +12,7 @@ if (-not $dlls) { throw 'no DLLs found in build/dependents.txt' }
 $crt = @($dlls | Where-Object { $_ -match '^(vcruntime|msvcp|msvcr|concrt|vcomp|ucrtbase|api-ms-win-crt)' })
 if ($crt) { throw "depends on the C++ runtime: $crt" }
 
-# Version resource (SignPath enforces the product name and version).
+# Version resource.
 $info = (Get-Item build/Release/halowall.exe).VersionInfo
 $expected = @{ ProductName = 'HaloWall'; ProductVersion = $version; FileVersion = $version; OriginalFilename = 'halowall.exe' }
 foreach ($key in $expected.Keys) {

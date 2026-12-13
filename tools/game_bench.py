@@ -33,9 +33,7 @@ OUT = ROOT / "build/game_bench"
 VK_PAUSE, VK_SCROLL = 0x13, 0x91
 # HaloWall states Pause steps through (--states); see --bench in src/display_worker.h
 STATE_ARGS = {"off": [], "on": [], "nopresent": ["--bench", "nopresent"], "capture": ["--bench", "capture"],
-              "fps30": ["--fps", "30"], "fps20": ["--fps", "20"], "fps15": ["--fps", "15"],
-              "capture30": ["--bench", "capture", "--capture-fps", "30"], "cap30": ["--capture-fps", "30"],
-              "quarter": ["--quarter", "1"]}
+              "fps30": ["--fps", "30"], "fps20": ["--fps", "20"], "fps15": ["--fps", "15"]}
 IGNORED_APPS = {"halowall.exe", "dwm.exe", "<unknown>", "code.exe", "firefox.exe", "chrome.exe", "msedge.exe",
                 "explorer.exe", "presentmon.exe"}
 
@@ -336,7 +334,7 @@ def main() -> None:
     r.add_argument("--minutes", type=float, default=60)
     r.add_argument("--states", default="off,on", help="HaloWall states Pause cycles through, e.g. "
                    "off,on,nopresent,capture (on = normal, nopresent = no presents, capture = capture only, "
-                   "fpsN = frame_rate N, capture30 = capture only at 30 frames/s, cap30 = normal but capture at 30/s, quarter = swap chain at 1/4 res); the session starts off either way")
+                   "fpsN = frame_rate N); the session starts off either way")
     p = sub.add_parser("report")
     p.add_argument("dirs", nargs="+")
     p.add_argument("--game", default="", help="exe name of the game (default: the busiest presenter)")
