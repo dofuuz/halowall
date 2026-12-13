@@ -23,6 +23,7 @@ bool DesktopCapture::Init(HMONITOR monitor) {
         }
     }
     if (!output_) return false;
+    if (DXGI_ADAPTER_DESC1 ad1; SUCCEEDED(adapter->GetDesc1(&ad1))) adapterLuid_ = ad1.AdapterLuid;
 
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,

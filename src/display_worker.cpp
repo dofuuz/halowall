@@ -9,6 +9,7 @@
 #include <cmath>
 #include <vector>
 
+#include "gpu_load.h"
 #include "log.h"
 
 BenchMode g_benchMode = BenchMode::Normal;
@@ -122,8 +123,9 @@ bool DisplayWorker::Build() {
     ApplyConfig();
     desktopHidden_ = false;
     forceUpload_ = true;
-    Log("[%d] built: %s, output %ld,%ld %ldx%ld, dpi scale %.2f", index_, host_.Mode(), output_.left, output_.top,
-        output_.right - output_.left, output_.bottom - output_.top, dpiScale_);
+    Log("[%d] built: %s, output %ld,%ld %ldx%ld, dpi scale %.2f, adapter luid %08lx_%08lx", index_, host_.Mode(),
+        output_.left, output_.top, output_.right - output_.left, output_.bottom - output_.top, dpiScale_,
+        static_cast<unsigned long>(capture_.AdapterLuid().HighPart), capture_.AdapterLuid().LowPart);
     const DesktopCapture::DisplayInfo& di = capture_.Display();
     glow_.sdrWhiteNits = di.sdrWhiteNits;
     Log("[%d] display: %.2f Hz, HDR %s, %u bits per color, peak %.0f nits, SDR content white %.0f nits", index_,
@@ -171,7 +173,8 @@ void DisplayWorker::Run() {
     // Not above the refresh rate: the extra presents only fill the present queue, and every frame then shows one
     // refresh later (measured on a 30 Hz monitor: fps 60 lagged twice as far behind a dragged window as fps 30).
     auto renderRate = [&] {
-        const double fps = g_benchFps > 0 ? g_benchFps : config_.fps;
+        double fps = g_benchFps > 0 ? g_benchFps : config_.fps;
+        if (gpuBusy_ && config_.gpuBusy > 0) fps = std::min<double>(fps, config_.gpuBusy);
         const double hz = capture_.Display().refreshHz;
         return hz > 0 ? std::min(fps, hz) : fps;
     };
@@ -223,6 +226,31 @@ void DisplayWorker::Run() {
         if (suspended_) {
             capture_.ResetDuplication();
             forceUpload_ = true;
+            Wait(500);
+            continue;
+        }
+
+        // Other programs keep the GPU busy (M22): a lower render rate (renderRate) or, with gpu_busy=pause, the glow
+        // fades out (every window's presence goes to 0, as if closed), then the capture stops and the worker sleeps.
+        // Calm again: no render until a fresh upload, which brings the glow back with a fade in.
+        if (const bool busy = config_.gpuBusy != kGpuBusyOff && GpuLoad::Busy(capture_.AdapterLuid());
+            busy != gpuBusy_) {
+            gpuBusy_ = busy;
+            Log("[%d] GPU %s", index_, busy ? "busy" : "calm");
+            if (haveFrame) invalidate(false);  // renders at the new rate, or the fade out
+        }
+        gpuPause_ = gpuBusy_ && config_.gpuBusy == kGpuBusyPause;
+        if (gpuPause_ && !haveFrame && !gpuAsleep_) {  // nothing shown to fade out
+            gpuAsleep_ = true;
+            capture_.ResetDuplication();
+        }
+        if (gpuAsleep_ && !gpuPause_) {
+            gpuAsleep_ = false;
+            haveFrame = false;
+            forceUpload_ = true;
+            Log("[%d] GPU pause over: capture resumes", index_);
+        }
+        if (gpuAsleep_) {
             Wait(500);
             continue;
         }
@@ -371,7 +399,7 @@ void DisplayWorker::Run() {
             bool fading = false;
             for (WindowSlot& s : tracker_.GetMutable()) {
                 if (!s.hwnd || (!s.sampled && !s.gone)) continue;  // no colors yet: dark until sampled
-                const float target = s.gone ? 0.0f : 1.0f;
+                const float target = s.gone || gpuPause_ ? 0.0f : 1.0f;
                 s.presence = s.presence < target ? std::min(target, s.presence + step) : std::max(target, s.presence - step);
                 fading |= s.presence != target;
             }
@@ -388,6 +416,11 @@ void DisplayWorker::Run() {
             lastRender = now;
             pending = fading;  // keep rendering until every fade is done
             ++renders;
+            if (gpuPause_ && !fading) {
+                gpuAsleep_ = true;
+                capture_.ResetDuplication();
+                Log("[%d] GPU pause: glow faded out, capture stopped", index_);
+            }
         }
 
         if (LogEnabled() && now - lastStats >= std::chrono::seconds(2)) {

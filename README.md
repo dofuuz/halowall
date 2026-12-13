@@ -34,8 +34,10 @@ Settings are saved in `%APPDATA%\HaloWall\config.ini`.
 | Smoothing | 150 | How smoothly colors follow content changes, ms (0 = off) |
 | Fade | 200 | Fade when a window appears or disappears, ms (0 = off) |
 | Frame rate | 60 | Renders per second while something changes, at most the display's refresh rate |
+| When GPU busy | 30 fps | While other programs keep the GPU busy (e.g. a game in a window): a lower frame rate, *Pause* (glow off until the GPU is free) or *No change* |
 | Excluded apps | | Process names that never glow, comma-separated (e.g. `obs64.exe`) |
 
+- When windows cover a whole monitor (a fullscreen or borderless game, a maximized window), HaloWall pauses on that monitor and costs nothing there. *When GPU busy* only matters for games and other GPU-heavy programs in a window
 - Windows with protected content (some video players and streaming sites) give no light
 - See-through windows may pick up their own glow; add them to *Excluded apps* in the settings
 - NVIDIA App takes HaloWall for a game (Alt+Z notice, capture and filters aim at it): check *NVIDIA: no overlay, no G-SYNC* in the settings (asks for admin rights). The Store version can't change it itself: run the portable `halowall.exe --nvidia-overlay hide` once as administrator (`default` undoes it); it applies to both versions

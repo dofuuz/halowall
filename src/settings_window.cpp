@@ -39,6 +39,7 @@ constexpr Slider kSliders[] = {
 };
 
 constexpr int kFps[] = {15, 20, 30, 60, 75, 90, 120, 144, 165, 240};
+constexpr int kGpuBusy[] = {kGpuBusyOff, 60, 30, 20, 15, kGpuBusyPause};  // in order of strength
 
 // Edits are written once they pause this long (a dragged slider would write on every step).
 constexpr UINT_PTR kSaveTimer = 1;
@@ -89,6 +90,7 @@ Config SettingsWindow::FileChanged(const Config& loaded) {
         if (loaded.*field != initial_.*field) draft_.*field = loaded.*field;
     };
     merge(&Config::fps);
+    merge(&Config::gpuBusy);
     merge(&Config::exclude);
     for (const Slider& s : kSliders) merge(s.field);
     initial_ = loaded;
@@ -170,6 +172,12 @@ INT_PTR SettingsWindow::Handle(UINT m, WPARAM w, LPARAM l) {
         draft_.fps = static_cast<int>(SendMessageW(control, CB_GETITEMDATA, SendMessageW(control, CB_GETCURSEL, 0, 0), 0));
         Changed();
         break;
+    case IDC_GPU_BUSY:
+        if (code != CBN_SELCHANGE) break;
+        draft_.gpuBusy =
+            static_cast<int>(SendMessageW(control, CB_GETITEMDATA, SendMessageW(control, CB_GETCURSEL, 0, 0), 0));
+        Changed();
+        break;
     case IDC_EXCLUDE: {
         if (code != EN_CHANGE || updating_) break;
         wchar_t text[1024]{};
@@ -240,6 +248,17 @@ void SettingsWindow::UpdateControls() {
         SendDlgItemMessageW(hwnd_, IDC_FPS, CB_SETITEMDATA, i, fps);
         if (fps == draft_.fps) SendDlgItemMessageW(hwnd_, IDC_FPS, CB_SETCURSEL, i, 0);
     }
+    std::vector<int> busy(std::begin(kGpuBusy), std::end(kGpuBusy));
+    if (std::find(busy.begin(), busy.end(), draft_.gpuBusy) == busy.end()) busy.insert(busy.end() - 1, draft_.gpuBusy);
+    SendDlgItemMessageW(hwnd_, IDC_GPU_BUSY, CB_RESETCONTENT, 0, 0);
+    for (int v : busy) {
+        const std::wstring text = v == kGpuBusyOff     ? L"No change"
+                                  : v == kGpuBusyPause ? L"Pause"
+                                                       : std::to_wstring(v) + L" fps";
+        const LRESULT i = SendDlgItemMessageW(hwnd_, IDC_GPU_BUSY, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+        SendDlgItemMessageW(hwnd_, IDC_GPU_BUSY, CB_SETITEMDATA, i, v);
+        if (v == draft_.gpuBusy) SendDlgItemMessageW(hwnd_, IDC_GPU_BUSY, CB_SETCURSEL, i, 0);
+    }
 
     wchar_t shown[1024]{};
     GetDlgItemTextW(hwnd_, IDC_EXCLUDE, shown, 1024);
@@ -291,6 +310,7 @@ bool SettingsWindow::Save() {
     bool ok = true;
     auto set = [&](const wchar_t* key, const std::wstring& value) { ok = file_->Set(key, value.c_str()) && ok; };
     if (draft_.fps != initial_.fps) set(L"frame_rate", std::to_wstring(draft_.fps));
+    if (draft_.gpuBusy != initial_.gpuBusy) set(L"gpu_busy", FormatGpuBusy(draft_.gpuBusy));
     if (draft_.exclude != initial_.exclude) set(L"excluded_apps", FormatExclude(draft_.exclude));
     for (const Slider& s : kSliders)
         if (draft_.*s.field != initial_.*s.field) set(s.key, Number(draft_.*s.field));

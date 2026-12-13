@@ -26,6 +26,7 @@ public:
     ID3D11Device* Device() const { return device_.Get(); }
     ID3D11DeviceContext* Context() const { return context_.Get(); }
     const RECT& OutputRect() const { return rect_; }
+    const LUID& AdapterLuid() const { return adapterLuid_; }
 
     // HDR (advanced color) on, its peak luminance, and the brightness Windows gives SDR content in HDR mode
     // ("SDR content brightness"; 80 in SDR mode), in nits.
@@ -52,6 +53,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Texture2D> frame_;
     RECT rect_{};
     wchar_t deviceName_[32]{};  // GDI name of the output, e.g. \\.\DISPLAY1
+    LUID adapterLuid_{};        // DXGI adapter the device is on
     LUID targetAdapter_{};      // DisplayConfig target driven by the output, if found
     UINT32 targetId_ = 0;
     bool haveTarget_ = false;

@@ -23,6 +23,7 @@
 #include "autostart.h"
 #include "config.h"
 #include "display_worker.h"
+#include "gpu_load.h"
 #include "log.h"
 #include "nvidia_overlay.h"
 #include "settings_window.h"
@@ -76,6 +77,7 @@ private:
     void ShowMenu();
     void OpenSettings();
     void ApplyConfig();
+    void ApplyGpuBusy();
     void PushState();
     void StartWorkers();
 
@@ -88,6 +90,7 @@ private:
 
     std::vector<MonitorInfo> monitors_;
     std::vector<std::unique_ptr<DisplayWorker>> workers_;
+    GpuLoad gpuLoad_;
 
     bool locked_ = false;
     bool displayOff_ = false;
@@ -116,6 +119,7 @@ bool App::Init(HINSTANCE inst) {
     powerNotify_ = RegisterPowerSettingNotification(tray_, &kDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);
 
     StartWorkers();
+    ApplyGpuBusy();
     return true;
 }
 
@@ -153,6 +157,14 @@ void App::PushState() {
 
 void App::ApplyConfig() {
     for (auto& w : workers_) w->SetConfig(config_);
+    ApplyGpuBusy();
+}
+
+void App::ApplyGpuBusy() {
+    // Pause: calm for 10 s before the glow comes back; a lower rate: 4 s.
+    gpuLoad_.SetCalmSamples(config_.gpuBusy == kGpuBusyPause ? 5 : 2);
+    if (config_.gpuBusy != kGpuBusyOff) gpuLoad_.Start();
+    else gpuLoad_.Stop();
 }
 
 void App::OpenSettings() {
@@ -203,6 +215,7 @@ int App::Run(double maxSeconds) {
 
 void App::Shutdown() {
     settings_.Close();
+    gpuLoad_.Stop();
     workers_.clear();
     if (tray_) {
         Shell_NotifyIconW(NIM_DELETE, &icon_);

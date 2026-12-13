@@ -30,6 +30,9 @@ constexpr wchar_t kDefaultFile[] =
     L"fade_ms=200\r\n"
     L"; Frame rate: renders per second while something changes, at most the display's refresh rate (10-240)\r\n"
     L"frame_rate=60\r\n"
+    L"; When GPU busy: while other programs keep the GPU busy (e.g. a game in a window), render at most this many\r\n"
+    L";   frames per second, or pause the glow (off, 60, 30, 20, 15, pause)\r\n"
+    L"gpu_busy=30\r\n"
     L"; Excluded apps: process names that never glow, comma separated (e.g. obs64.exe, vlc.exe)\r\n"
     L"excluded_apps=\r\n";
 
@@ -48,6 +51,18 @@ WIN32_FILE_ATTRIBUTE_DATA Attributes(const std::wstring& path) {  // zeroed if t
 }
 
 }  // namespace
+
+int ParseGpuBusy(const wchar_t* text, int fallback) {
+    if (!_wcsicmp(text, L"off")) return kGpuBusyOff;
+    if (!_wcsicmp(text, L"pause")) return kGpuBusyPause;
+    wchar_t* end = nullptr;
+    const long v = wcstol(text, &end, 10);
+    return end == text ? fallback : std::clamp(static_cast<int>(v), 5, 240);
+}
+
+std::wstring FormatGpuBusy(int value) {
+    return value == kGpuBusyOff ? L"off" : value == kGpuBusyPause ? L"pause" : std::to_wstring(value);
+}
 
 std::vector<std::wstring> ParseExclude(const wchar_t* text) {
     std::vector<std::wstring> names;
@@ -139,6 +154,9 @@ Config ConfigFile::Load() const {
     c.compression = ReadFloat(p, L"compression", c.compression, 0, 6);
     c.smoothingMs = ReadFloat(p, L"smoothing_ms", c.smoothingMs, 0, 5000);
     c.fadeMs = ReadFloat(p, L"fade_ms", c.fadeMs, 0, 5000);
+    wchar_t busy[32]{};
+    GetPrivateProfileStringW(kSection, L"gpu_busy", L"", busy, 32, p);
+    c.gpuBusy = ParseGpuBusy(busy, c.gpuBusy);
 
     wchar_t buf[1024]{};
     GetPrivateProfileStringW(kSection, L"excluded_apps", L"", buf, 1024, p);

@@ -65,6 +65,9 @@ private:
     bool forceUpload_ = true;    // treat the next frame as changed
     bool restyle_ = false;       // settings changed: re-render even without a new frame
     bool peek_ = false;          // Window Peek or Snap Layouts open (or just closed): colors frozen
+    bool gpuBusy_ = false;       // other programs keep this monitor's GPU busy (GpuLoad)
+    bool gpuPause_ = false;      // ... and gpu_busy=pause: the glow fades out
+    bool gpuAsleep_ = false;     // faded out: capture stopped until the GPU is calm
 
     std::thread thread_;  // last: starts once everything above is initialized
 };

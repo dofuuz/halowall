@@ -11,6 +11,7 @@
 #define IDC_VERSION 1007
 #define IDC_ABOUT 1008
 #define IDC_NVIDIA_OVERLAY 1009
+#define IDC_GPU_BUSY 1010
 
 // Each slider has its value text at slider id + 100.
 #define IDC_VALUE_OFFSET 100
