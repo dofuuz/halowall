@@ -48,9 +48,13 @@ struct DrsSetting {  // NVDRS_SETTING_V1
 #pragma pack(pop)
 static_assert(sizeof(DrsProfile) == 4116 && sizeof(DrsApplication) == 20492 && sizeof(DrsSetting) == 12320);
 
-// Undocumented (used by Special K's SKIF for the same purpose): 0x10000000 keeps the overlay out of the app.
-constexpr uint32_t kOverlaySetting = 0x809D5F60;
-constexpr uint32_t kOverlayDisallow = 0x10000000;
+// The DWORD settings the profile holds: {setting ID, value}.
+constexpr struct {
+    uint32_t id, value;
+} kSettings[] = {
+    {0x809D5F60, 0x10000000},  // undocumented (used by Special K's SKIF for the same purpose): keeps the overlay out
+    {0x10A879CF, 1},           // VRR_APP_OVERRIDE (G-SYNC per application) = FORCE_OFF
+};
 constexpr wchar_t kExe[] = L"halowall.exe";
 constexpr wchar_t kProfileName[] = L"HaloWall";
 
@@ -91,24 +95,30 @@ public:
         wcscpy_s(reinterpret_cast<wchar_t*>(app.userFriendlyName), 2048, kProfileName);
         return Call<NvStatus (*)(Session, Profile, DrsApplication*)>(0x4347a9de, session_, *profile, &app);
     }
-    NvStatus GetSetting(Profile profile, uint32_t* value) {
+    NvStatus GetSetting(Profile profile, uint32_t id, uint32_t* value) {
         DrsSetting s{};
         s.version = Version(sizeof s, 1);
         const NvStatus st =
-            Call<NvStatus (*)(Session, Profile, uint32_t, DrsSetting*)>(0x73bf8338, session_, profile, kOverlaySetting, &s);
+            Call<NvStatus (*)(Session, Profile, uint32_t, DrsSetting*)>(0x73bf8338, session_, profile, id, &s);
         *value = s.current.u32;
         return st;
     }
-    NvStatus SetSetting(Profile profile, uint32_t value) {
+    NvStatus SetSetting(Profile profile, uint32_t id, uint32_t value) {
         DrsSetting s{};
         s.version = Version(sizeof s, 1);
-        s.settingId = kOverlaySetting;
+        s.settingId = id;
         s.settingType = 0;  // NVDRS_DWORD_TYPE
         s.current.u32 = value;
         return Call<NvStatus (*)(Session, Profile, DrsSetting*)>(0x577dd202, session_, profile, &s);
     }
-    NvStatus DeleteSetting(Profile profile) {
-        return Call<NvStatus (*)(Session, Profile, uint32_t)>(0xe4a26362, session_, profile, kOverlaySetting);
+    // Back to the driver default; a setting the profile doesn't hold counts as done.
+    NvStatus DeleteSetting(Profile profile, uint32_t id) {
+        const NvStatus s = Call<NvStatus (*)(Session, Profile, uint32_t)>(0xe4a26362, session_, profile, id);
+        return s == kSettingNotFound ? kOk : s;
+    }
+    bool Has(Profile profile, uint32_t id, uint32_t value) {
+        uint32_t v = 0;
+        return GetSetting(profile, id, &v) == kOk && v == value;
     }
     NvStatus Save() { return Call<NvStatus (*)(Session)>(0xfcbc7e14, session_); }  // DRS_SaveSettings
 
@@ -132,8 +142,10 @@ std::optional<bool> NvidiaOverlayHidden() {
     Nvapi nv;
     if (!nv.Ok()) return std::nullopt;
     Profile profile = nullptr;
-    uint32_t value = 0;
-    return nv.FindApplication(&profile) == kOk && nv.GetSetting(profile, &value) == kOk && value == kOverlayDisallow;
+    if (nv.FindApplication(&profile) != kOk) return false;
+    for (const auto& [id, value] : kSettings)
+        if (!nv.Has(profile, id, value)) return false;
+    return true;
 }
 
 bool SetNvidiaOverlayHidden(bool hide) {
@@ -145,8 +157,8 @@ bool SetNvidiaOverlayHidden(bool hide) {
         if (!hide) return true;  // nothing to undo
         s = nv.CreateProfile(&profile);
     }
-    if (s == kOk) s = hide ? nv.SetSetting(profile, kOverlayDisallow) : nv.DeleteSetting(profile);
-    if (s == kSettingNotFound && !hide) s = kOk;
+    for (const auto& [id, value] : kSettings)
+        if (s == kOk) s = hide ? nv.SetSetting(profile, id, value) : nv.DeleteSetting(profile, id);
     if (s == kOk) s = nv.Save();
     Log("nvidia overlay: %s -> status %d", hide ? "hide" : "default", s);
     return s == kOk;

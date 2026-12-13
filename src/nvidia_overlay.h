@@ -1,9 +1,11 @@
-// Keeps the NVIDIA overlay (NVIDIA App / GeForce Experience) from taking HaloWall for a game, through a driver profile.
+// Keeps the NVIDIA overlay (NVIDIA App / GeForce Experience) from taking HaloWall for a game, and turns G-SYNC off for
+// it, through a driver profile.
 #pragma once
 #include <windows.h>
 #include <optional>
 
-// Whether the driver profile holding halowall.exe hides it from the overlay. nullopt: no NVIDIA driver (NVAPI).
+// Whether the driver profile holding halowall.exe hides it from the overlay and turns G-SYNC off.
+// nullopt: no NVIDIA driver (NVAPI).
 std::optional<bool> NvidiaOverlayHidden();
 
 // Writes the profile (creates one if needed); needs admin. false on failure.

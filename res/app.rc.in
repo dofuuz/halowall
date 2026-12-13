@@ -42,7 +42,7 @@ CAPTION "HaloWall Settings"
 FONT 9, "Segoe UI", 400, 0, 1
 BEGIN
     CHECKBOX "Start with &Windows", IDC_AUTOSTART, 10, 8, 246, 10, WS_TABSTOP
-    CHECKBOX "Hide from &NVIDIA overlay", IDC_NVIDIA_OVERLAY, 10, 20, 246, 10, WS_TABSTOP
+    CHECKBOX "&NVIDIA: no overlay, no G-SYNC", IDC_NVIDIA_OVERLAY, 10, 20, 246, 10, WS_TABSTOP
 
     GROUPBOX "Glow", -1, 8, 34, 248, 64
     LTEXT "&Brightness", -1, 16, 49, 56, 9

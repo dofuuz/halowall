@@ -261,9 +261,9 @@ void SettingsWindow::UpdateAutostart() {
 void SettingsWindow::UpdateNvidiaOverlay() {
     const std::optional<bool> hidden = NvidiaOverlayHidden();
     EnableWindow(GetDlgItem(hwnd_, IDC_NVIDIA_OVERLAY), hidden.has_value());
-    SetDlgItemTextW(hwnd_, IDC_NVIDIA_OVERLAY, !hidden      ? L"Hide from &NVIDIA overlay (NVIDIA driver not found)"
-                                               : IsPackaged() ? L"Hide from &NVIDIA overlay (set with the portable version)"
-                                                              : L"Hide from &NVIDIA overlay");
+    SetDlgItemTextW(hwnd_, IDC_NVIDIA_OVERLAY, !hidden      ? L"&NVIDIA: no overlay, no G-SYNC (NVIDIA driver not found)"
+                                               : IsPackaged() ? L"&NVIDIA: no overlay, no G-SYNC (set with the portable version)"
+                                                              : L"&NVIDIA: no overlay, no G-SYNC");
     CheckDlgButton(hwnd_, IDC_NVIDIA_OVERLAY, hidden.value_or(false) ? BST_CHECKED : BST_UNCHECKED);
 }
 
